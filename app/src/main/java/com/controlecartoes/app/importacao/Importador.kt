@@ -47,6 +47,8 @@ data class ResultadoImportacao(
     val documento: String,
     val vencimento: LocalDate?,
     val itens: List<ItemImportado>,
+    /** Aviso para mostrar na revisão (ex.: ano das datas corrigido). */
+    val aviso: String? = null,
 )
 
 class ArquivoLido(val nome: String, val anexo: Anexo)
@@ -112,12 +114,19 @@ object Importador {
             else -> throw ErroIA("a IA não devolveu a lista de compras", true)
         }
         val itensJson = obj.optJSONArray("itens") ?: throw ErroIA("nenhuma compra encontrada no arquivo", false)
-        val vencimento = obj.optString("vencimento").takeIf { it.length >= 10 }?.let { runCatching { LocalDate.parse(it.take(10)) }.getOrNull() }
+        val hoje = LocalDate.now()
+        val vencLido = obj.optString("vencimento").takeIf { it.length >= 10 }?.let { runCatching { LocalDate.parse(it.take(10)) }.getOrNull() }
+        val vencimento = vencLido?.let { Normalizador.corrigirVencimento(it, hoje) }
+        var anosCorrigidos = if (vencLido != null && vencLido != vencimento) 1 else 0
+        val referencia = vencimento ?: hoje
         val documento = obj.optString("documento", "fatura")
         val regras = db.regras()
         val itens = (0 until itensJson.length()).mapNotNull { i ->
             val o = itensJson.optJSONObject(i) ?: return@mapNotNull null
-            val data = runCatching { LocalDate.parse(o.optString("data").take(10)) }.getOrNull() ?: vencimento ?: LocalDate.now()
+            val dataLida = runCatching { LocalDate.parse(o.optString("data").take(10)) }.getOrNull() ?: referencia
+            // a IA às vezes "chuta" o ano quando o print mostra só dia e mês
+            val data = Normalizador.corrigirAno(dataLida, referencia, o.optInt("parcela_total", 0) + 1)
+            if (data != dataLida) anosCorrigidos++
             val valor = abs(o.optDouble("valor", 0.0))
             if (valor == 0.0) return@mapNotNull null
             val entrada = o.optBoolean("entrada", false)
@@ -134,7 +143,10 @@ object Importador {
             )
         }
         val banco = obj.optString("banco").takeIf { it.isNotBlank() && it != "null" } ?: "Inter"
-        return ResultadoImportacao(fonte, banco, documento, vencimento, itens)
+        val aviso = if (anosCorrigidos > 0)
+            "A IA leu algumas datas com o ano errado. Ajustei $anosCorrigidos data(s) para o ano certo — confira as datas abaixo."
+        else null
+        return ResultadoImportacao(fonte, banco, documento, vencimento, itens, aviso)
     }
 
     /** Marca o que já existe no app (importado antes ou vindo de notificação). */

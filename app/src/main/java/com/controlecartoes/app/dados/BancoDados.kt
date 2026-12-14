@@ -136,6 +136,17 @@ class BancoDados private constructor(ctx: Context) :
         Eventos.avisar()
     }
 
+    fun excluirVarias(ids: List<Long>) {
+        if (ids.isEmpty()) return
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            ids.forEach { db.delete("transacoes", "id = ?", arrayOf(it.toString())) }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+        Eventos.avisar()
+    }
+
     fun transacao(id: Long) = consultarTx("id = ?", arrayOf(id.toString())).firstOrNull()
 
     fun porFatura(cartaoId: Long, fatura: YearMonth) =

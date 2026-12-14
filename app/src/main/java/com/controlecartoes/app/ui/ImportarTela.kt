@@ -167,6 +167,7 @@ fun ImportarTela(modifier: Modifier, compartilhados: List<Uri>, onConsumirCompar
         item {
             Secao("${if (res.documento == "extrato") "Extrato" else "Fatura"} · ${res.banco}") {
                 res.vencimento?.let { Text("Vencimento: ${dataCurta(it)}") }
+                res.aviso?.let { Text("⚠️ $it", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall) }
                 if (temCartao) {
                     if (cartoes.size > 1) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

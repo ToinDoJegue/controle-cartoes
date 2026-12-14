@@ -32,6 +32,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.material3.AlertDialog
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -70,6 +73,8 @@ fun ExtratoTela(modifier: Modifier, irParaAjustes: () -> Unit) {
     var regras by remember { mutableStateOf(emptyList<RegraEstabelecimento>()) }
     var editando by remember { mutableStateOf<Transacao?>(null) }
     var novo by remember { mutableStateOf(false) }
+    var confirmarExcluirTodas by remember { mutableStateOf(false) }
+    val escopo = rememberCoroutineScope()
     val versaoNova = remember(mud) { Configuracoes(ctx).versaoDisponivel }
 
     val cartao = cartoes.firstOrNull { it.id == cartaoId } ?: cartoes.firstOrNull()
@@ -216,6 +221,11 @@ fun ExtratoTela(modifier: Modifier, irParaAjustes: () -> Unit) {
                         Text("Movimentações (${visiveis.size})", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         FilterChip(ocultarEntradas, { ocultarEntradas = !ocultarEntradas }, label = { Text("Ocultar entradas") })
                     }
+                    if (visiveis.isNotEmpty()) {
+                        TextButton(onClick = { confirmarExcluirTodas = true }) {
+                            Text("🗑️ Excluir as ${visiveis.size} movimentações mostradas", color = VERMELHO)
+                        }
+                    }
                 }
             }
 
@@ -263,4 +273,25 @@ fun ExtratoTela(modifier: Modifier, irParaAjustes: () -> Unit) {
 
     if (editando != null) EditarDialogo(editando) { editando = null }
     if (novo) EditarDialogo(null) { novo = false }
+    if (confirmarExcluirTodas) {
+        val ids = visiveis.map { it.id }
+        val onde = if (modoFatura) "da fatura de ${nomeMes(fatura)}" else "de ${dataCurta(inicio)} a ${dataCurta(fim)}"
+        AlertDialog(
+            onDismissRequest = { confirmarExcluirTodas = false },
+            title = { Text("Excluir ${ids.size} movimentações?") },
+            text = {
+                Text("Serão apagadas as ${ids.size} movimentações mostradas $onde" +
+                    (if (filtroCategoria != null) " (só da categoria $filtroCategoria)" else "") +
+                    (if (ocultarEntradas) " (sem as entradas)" else "") +
+                    ".\n\nAs categorias aprendidas na memória continuam guardadas. Isso não pode ser desfeito.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmarExcluirTodas = false
+                    escopo.launch(Dispatchers.IO) { db.excluirVarias(ids) }
+                }) { Text("Excluir", color = VERMELHO) }
+            },
+            dismissButton = { TextButton(onClick = { confirmarExcluirTodas = false }) { Text("Cancelar") } },
+        )
+    }
 }

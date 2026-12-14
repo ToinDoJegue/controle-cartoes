@@ -35,6 +35,22 @@ class NormalizadorTest {
         assertEquals(12.0, Normalizador.valor("12")!!, 0.001)
     }
 
+    @Test fun corrigeAnoChutadoPelaIA() {
+        val hoje = LocalDate.of(2026, 12, 14)
+        // caso real: IA leu vencimento 2021 e compras em dez/2020 e jan/2021
+        val venc = Normalizador.corrigirVencimento(LocalDate.of(2021, 1, 10), hoje)
+        assertEquals(LocalDate.of(2027, 1, 10), venc)
+        assertEquals(LocalDate.of(2026, 12, 5), Normalizador.corrigirAno(LocalDate.of(2020, 12, 5), venc, 1))
+        assertEquals(LocalDate.of(2027, 1, 1), Normalizador.corrigirAno(LocalDate.of(2021, 1, 1), venc, 1))
+        // sem vencimento: referência é hoje
+        assertEquals(LocalDate.of(2026, 12, 5), Normalizador.corrigirAno(LocalDate.of(2020, 12, 5), hoje, 1))
+        assertEquals(LocalDate.of(2025, 12, 20), Normalizador.corrigirAno(LocalDate.of(2026, 12, 20), hoje, 1)) // futuro → ano anterior
+        // datas corretas não mudam; parcela antiga (compra de março, 10x) também não
+        assertEquals(LocalDate.of(2026, 11, 28), Normalizador.corrigirAno(LocalDate.of(2026, 11, 28), venc, 1))
+        assertEquals(LocalDate.of(2026, 3, 15), Normalizador.corrigirAno(LocalDate.of(2026, 3, 15), venc, 11))
+        assertEquals(LocalDate.of(2026, 1, 10), Normalizador.corrigirVencimento(LocalDate.of(2026, 1, 10), hoje))
+    }
+
     @Test fun maisNova() {
         assert(com.controlecartoes.app.atualizacao.Atualizador.maisNova("1.10.0", "1.9.3"))
         assert(!com.controlecartoes.app.atualizacao.Atualizador.maisNova("1.0.0", "1.0.0"))

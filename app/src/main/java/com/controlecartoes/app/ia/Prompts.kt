@@ -40,8 +40,9 @@ Regras:
 - "valor": sempre positivo, com ponto decimal. "entrada" = true para estornos, créditos, reembolsos, cashback, Pix/transferências recebidas.
 - Ignore linhas que não são lançamentos: total da fatura, saldo anterior, pagamento da fatura anterior ("PAGAMENTO EFETUADO", "PAGTO DEBITO AUTOMATICO" etc.), resumo, limite, pagamento mínimo, parcelamento da fatura oferecido, simulações.
 - Inclua como lançamento: anuidade, IOF, juros, multa, encargos e tarifas que aparecem como item.
-- "data": data da compra mostrada na linha. Se a data não tiver ano, deduza pelo vencimento (compras são anteriores ao vencimento; parcelas antigas mantêm a data original da compra, que pode ser de meses antes).
-- "vencimento": data de vencimento da fatura, se for fatura de cartão.
+- HOJE é ${java.time.LocalDate.now().format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy"))}. O documento é recente (deste mês ou dos últimos meses), a não ser que mostre claramente um ano diferente.
+- "data": data da compra mostrada na linha. Faturas e apps de banco costumam mostrar só dia e mês (ex.: "12 DEZ", "12/12"): nesse caso use o ano que deixa a data mais recente SEM passar do vencimento (ou de hoje, se não houver vencimento). Nunca invente um ano antigo. Parcelas mantêm a data original da compra, que pode ser de meses antes.
+- "vencimento": data de vencimento da fatura, se for fatura de cartão. Se aparecer sem ano, use a próxima ocorrência a partir das datas das compras (normalmente este mês ou o próximo).
 - "tipo": "cartao" em fatura de cartão; em extrato use "pix" para Pix e "conta" para o resto.
 - Para entradas use categoria "Receita".
 ${if (variasImagens) "- As imagens são partes do MESMO documento, possivelmente com trechos repetidos entre um print e outro: não duplique lançamentos que aparecem em duas imagens.\n" else ""}${blocoCategorias(categorias, exemplos)}
