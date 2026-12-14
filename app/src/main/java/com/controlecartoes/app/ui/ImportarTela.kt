@@ -235,8 +235,14 @@ fun ImportarTela(modifier: Modifier, compartilhados: List<Uri>, onConsumirCompar
                             mudadas.forEach { idx -> r.itens.getOrNull(idx)?.let { Memoria.aprender(db, it.estabelecimento, it.categoria, null) } }
                             Importador.salvar(db, r, k, f)
                         }
-                        Toast.makeText(ctx, "$n lançamentos salvos", Toast.LENGTH_LONG).show()
+                        val salvos = r.itens.filter { it.selecionado }
+                        val noCartao = salvos.any { it.tipo == Tipos.CARTAO } && k != null && f != null
+                        val ondeFoi = if (noCartao) "na fatura de ${nomeMes(f!!)}"
+                            else "em ${dataCurta(salvos.minOf { it.data })} a ${dataCurta(salvos.maxOf { it.data })}"
+                        Toast.makeText(ctx, "$n lançamentos salvos $ondeFoi", Toast.LENGTH_LONG).show()
                         resultado = null
+                        Navegacao.destino.value = if (noCartao) Destino(cartaoId = k, fatura = f)
+                            else Destino(inicio = salvos.minOf { it.data }, fim = salvos.maxOf { it.data })
                     }
                 }, Modifier.weight(1f), enabled = selecionados.isNotEmpty()) { Text("Salvar ${selecionados.size}") }
             }

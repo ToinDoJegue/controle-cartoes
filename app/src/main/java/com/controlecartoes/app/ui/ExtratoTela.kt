@@ -77,11 +77,27 @@ fun ExtratoTela(modifier: Modifier, irParaAjustes: () -> Unit) {
     val inicio = LocalDate.parse(inicioTxt)
     val fim = LocalDate.parse(fimTxt)
 
+    var faturasComDados by remember { mutableStateOf(emptyList<YearMonth>()) }
+
+    // pedido vindo de outra tela (ex.: acabou de importar uma fatura)
+    val destino by Navegacao.destino.collectAsState()
+    LaunchedEffect(destino) {
+        val d = destino ?: return@LaunchedEffect
+        if (d.fatura != null) {
+            modoFatura = true; cartaoId = d.cartaoId ?: cartaoId; faturaTxt = d.fatura.toString()
+        } else if (d.inicio != null && d.fim != null) {
+            modoFatura = false; inicioTxt = d.inicio.toString(); fimTxt = d.fim.toString()
+        }
+        filtroCategoria = null
+        Navegacao.destino.value = null
+    }
+
     LaunchedEffect(mud) { cartoes = withContext(Dispatchers.IO) { db.cartoes() } }
     LaunchedEffect(mud, modoFatura, cartao?.id, fatura, inicio, fim) {
         withContext(Dispatchers.IO) {
             regras = db.regras()
             lista = if (modoFatura) cartao?.let { db.porFatura(it.id, fatura) } ?: emptyList() else db.porPeriodo(inicio, fim)
+            faturasComDados = cartao?.let { db.faturasExistentes(it.id) } ?: emptyList()
         }
     }
 
@@ -205,10 +221,22 @@ fun ExtratoTela(modifier: Modifier, irParaAjustes: () -> Unit) {
 
             if (visiveis.isEmpty()) {
                 item {
-                    Text(
-                        "Nenhuma movimentação aqui. Importe a fatura na aba Importar ou toque em + para lançar.",
-                        Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            if (modoFatura) "Nenhuma compra no cartão nesta fatura." else "Nenhuma movimentação neste período.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        val outras = faturasComDados.filter { it != fatura }.takeLast(6).reversed()
+                        if (modoFatura && outras.isNotEmpty()) {
+                            Text("Faturas que têm lançamentos:", style = MaterialTheme.typography.labelLarge)
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(outras) { ym -> FilterChip(false, { faturaTxt = ym.toString() }, label = { Text(nomeMes(ym)) }) }
+                            }
+                        }
+                        if (modoFatura) {
+                            TextButton(onClick = { modoFatura = false }) { Text("Ver tudo por período (inclui Pix e conta)") }
+                        }
+                    }
                 }
             }
 

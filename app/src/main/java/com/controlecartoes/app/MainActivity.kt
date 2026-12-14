@@ -17,7 +17,9 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import com.controlecartoes.app.ui.Navegacao
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -70,6 +72,8 @@ class MainActivity : ComponentActivity() {
         setContent {
             TemaApp(tema) {
                 val mud by Eventos.mudancas.collectAsState()
+                val destino by Navegacao.destino.collectAsState()
+                LaunchedEffect(destino) { if (destino != null) aba = ABA_EXTRATO }
                 val qtdRevisar by produceState(0, mud) {
                     value = withContext(Dispatchers.IO) { BancoDados.get(this@MainActivity).contarRevisar() }
                 }
