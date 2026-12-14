@@ -1,0 +1,323 @@
+package com.controlecartoes.app.dados
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.Cursor
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import kotlinx.coroutines.flow.MutableStateFlow
+import java.time.LocalDate
+import java.time.YearMonth
+
+/** Avisa as telas que algo mudou no banco de dados. */
+object Eventos {
+    val mudancas = MutableStateFlow(0L)
+    fun avisar() { mudancas.value = mudancas.value + 1 }
+}
+
+data class NotificacaoPendente(
+    val id: Long, val pacote: String, val app: String, val titulo: String,
+    val texto: String, val recebidoEm: Long, val tentativas: Int,
+)
+
+class BancoDados private constructor(ctx: Context) :
+    SQLiteOpenHelper(ctx, "controle_cartoes.db", null, 1) {
+
+    companion object {
+        @Volatile private var instancia: BancoDados? = null
+        fun get(ctx: Context): BancoDados =
+            instancia ?: synchronized(this) {
+                instancia ?: BancoDados(ctx.applicationContext).also { instancia = it }
+            }
+    }
+
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE transacoes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                data TEXT NOT NULL, hora TEXT, banco TEXT NOT NULL, cartao_id INTEGER,
+                estabelecimento TEXT NOT NULL, chave TEXT NOT NULL, valor REAL NOT NULL,
+                categoria TEXT NOT NULL, tipo TEXT NOT NULL, fonte TEXT NOT NULL,
+                parcela_atual INTEGER, parcela_total INTEGER, fatura TEXT,
+                revisar INTEGER NOT NULL DEFAULT 0, texto_original TEXT,
+                criado_em INTEGER NOT NULL)"""
+        )
+        db.execSQL("CREATE INDEX idx_tx_data ON transacoes(data)")
+        db.execSQL("CREATE INDEX idx_tx_fatura ON transacoes(cartao_id, fatura)")
+        db.execSQL("CREATE INDEX idx_tx_chave ON transacoes(chave)")
+        db.execSQL(
+            """CREATE TABLE estabelecimentos (
+                chave TEXT PRIMARY KEY, exemplo TEXT NOT NULL, nome_amigavel TEXT,
+                categoria TEXT NOT NULL, usos INTEGER NOT NULL DEFAULT 0, atualizado_em INTEGER NOT NULL)"""
+        )
+        db.execSQL(
+            """CREATE TABLE cartoes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, nome TEXT NOT NULL, banco TEXT NOT NULL,
+                dia_fechamento INTEGER NOT NULL, dia_vencimento INTEGER NOT NULL)"""
+        )
+        db.execSQL("CREATE TABLE categorias (nome TEXT PRIMARY KEY)")
+        db.execSQL(
+            """CREATE TABLE pendentes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, pacote TEXT NOT NULL, app TEXT NOT NULL,
+                titulo TEXT NOT NULL, texto TEXT NOT NULL, recebido_em INTEGER NOT NULL,
+                tentativas INTEGER NOT NULL DEFAULT 0)"""
+        )
+        CATEGORIAS_PADRAO.forEach { db.execSQL("INSERT INTO categorias(nome) VALUES (?)", arrayOf(it)) }
+        db.insert("cartoes", null, ContentValues().apply {
+            put("nome", "Cartão Inter"); put("banco", "Inter")
+            put("dia_fechamento", 0); put("dia_vencimento", 0)
+        })
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+
+    // ---------------- Transações ----------------
+
+    private fun Transacao.valores() = ContentValues().apply {
+        put("data", data.toString()); put("hora", hora); put("banco", banco)
+        if (cartaoId != null) put("cartao_id", cartaoId) else putNull("cartao_id")
+        put("estabelecimento", estabelecimento); put("chave", chave); put("valor", valor)
+        put("categoria", categoria); put("tipo", tipo); put("fonte", fonte)
+        if (parcelaAtual != null) put("parcela_atual", parcelaAtual) else putNull("parcela_atual")
+        if (parcelaTotal != null) put("parcela_total", parcelaTotal) else putNull("parcela_total")
+        put("fatura", fatura?.toString()); put("revisar", if (revisar) 1 else 0)
+        put("texto_original", textoOriginal)
+    }
+
+    private fun Cursor.str(c: String): String? = getColumnIndexOrThrow(c).let { if (isNull(it)) null else getString(it) }
+    private fun Cursor.int(c: String): Int? = getColumnIndexOrThrow(c).let { if (isNull(it)) null else getInt(it) }
+    private fun Cursor.long(c: String): Long? = getColumnIndexOrThrow(c).let { if (isNull(it)) null else getLong(it) }
+
+    private fun Cursor.transacao() = Transacao(
+        id = long("id")!!,
+        data = LocalDate.parse(str("data")),
+        hora = str("hora"),
+        banco = str("banco")!!,
+        cartaoId = long("cartao_id"),
+        estabelecimento = str("estabelecimento")!!,
+        valor = getDouble(getColumnIndexOrThrow("valor")),
+        categoria = str("categoria")!!,
+        tipo = str("tipo")!!,
+        fonte = str("fonte")!!,
+        parcelaAtual = int("parcela_atual"),
+        parcelaTotal = int("parcela_total"),
+        fatura = str("fatura")?.let { YearMonth.parse(it) },
+        revisar = int("revisar") == 1,
+        textoOriginal = str("texto_original"),
+    )
+
+    private fun consultarTx(where: String?, args: Array<String>?): List<Transacao> =
+        readableDatabase.query("transacoes", null, where, args, null, null, "data DESC, id DESC").use { c ->
+            buildList { while (c.moveToNext()) add(c.transacao()) }
+        }
+
+    fun inserir(t: Transacao): Long {
+        val v = t.valores().apply { put("criado_em", System.currentTimeMillis()) }
+        return writableDatabase.insert("transacoes", null, v).also { Eventos.avisar() }
+    }
+
+    fun inserirVarias(lista: List<Transacao>) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            lista.forEach { db.insert("transacoes", null, it.valores().apply { put("criado_em", System.currentTimeMillis()) }) }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+        Eventos.avisar()
+    }
+
+    fun atualizar(t: Transacao) {
+        writableDatabase.update("transacoes", t.valores(), "id = ?", arrayOf(t.id.toString()))
+        Eventos.avisar()
+    }
+
+    fun excluir(id: Long) {
+        writableDatabase.delete("transacoes", "id = ?", arrayOf(id.toString()))
+        Eventos.avisar()
+    }
+
+    fun transacao(id: Long) = consultarTx("id = ?", arrayOf(id.toString())).firstOrNull()
+
+    fun porFatura(cartaoId: Long, fatura: YearMonth) =
+        consultarTx("tipo = ? AND cartao_id = ? AND fatura = ?", arrayOf(Tipos.CARTAO, cartaoId.toString(), fatura.toString()))
+
+    fun porPeriodo(inicio: LocalDate, fim: LocalDate) =
+        consultarTx("data >= ? AND data <= ?", arrayOf(inicio.toString(), fim.toString()))
+
+    fun paraRevisar() = consultarTx("revisar = 1", null)
+
+    fun contarRevisar(): Int =
+        readableDatabase.rawQuery("SELECT COUNT(*) FROM transacoes WHERE revisar = 1", null).use { it.moveToFirst(); it.getInt(0) }
+
+    fun porChave(chave: String) = consultarTx("chave = ?", arrayOf(chave))
+
+    fun todas() = consultarTx(null, null)
+
+    fun definirCategoria(ids: List<Long>, categoria: String) {
+        if (ids.isEmpty()) return
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            ids.forEach { db.update("transacoes", ContentValues().apply { put("categoria", categoria); put("revisar", 0) }, "id = ?", arrayOf(it.toString())) }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+        Eventos.avisar()
+    }
+
+    fun faturasExistentes(cartaoId: Long): List<YearMonth> =
+        readableDatabase.rawQuery(
+            "SELECT DISTINCT fatura FROM transacoes WHERE tipo = ? AND cartao_id = ? AND fatura IS NOT NULL ORDER BY fatura",
+            arrayOf(Tipos.CARTAO, cartaoId.toString())
+        ).use { c -> buildList { while (c.moveToNext()) add(YearMonth.parse(c.getString(0))) } }
+
+    // ---------------- Cartões ----------------
+
+    fun cartoes(): List<Cartao> =
+        readableDatabase.query("cartoes", null, null, null, null, null, "id").use { c ->
+            buildList {
+                while (c.moveToNext()) add(
+                    Cartao(c.long("id")!!, c.str("nome")!!, c.str("banco")!!, c.int("dia_fechamento")!!, c.int("dia_vencimento")!!)
+                )
+            }
+        }
+
+    fun salvarCartao(k: Cartao): Long {
+        val v = ContentValues().apply {
+            put("nome", k.nome); put("banco", k.banco)
+            put("dia_fechamento", k.diaFechamento); put("dia_vencimento", k.diaVencimento)
+        }
+        val id = if (k.id == 0L) writableDatabase.insert("cartoes", null, v)
+        else { writableDatabase.update("cartoes", v, "id = ?", arrayOf(k.id.toString())); k.id }
+        Eventos.avisar()
+        return id
+    }
+
+    fun excluirCartao(id: Long) {
+        writableDatabase.delete("cartoes", "id = ?", arrayOf(id.toString()))
+        Eventos.avisar()
+    }
+
+    /** Cartão mais provável para um banco (pelo nome), ou o primeiro. */
+    fun cartaoDoBanco(banco: String): Cartao? {
+        val lista = cartoes()
+        val b = Normalizador.semAcentos(banco).lowercase()
+        return lista.firstOrNull { Normalizador.semAcentos(it.banco).lowercase().let { n -> b.contains(n) || n.contains(b) } }
+            ?: lista.firstOrNull()
+    }
+
+    /** Recalcula a fatura das compras de cartão vindas de notificação/manual (após mudar o fechamento). */
+    fun recalcularFaturas(cartao: Cartao) {
+        val lista = consultarTx(
+            "tipo = ? AND cartao_id = ? AND fonte IN (?, ?, ?)",
+            arrayOf(Tipos.CARTAO, cartao.id.toString(), Fontes.NOTIFICACAO, Fontes.MANUAL, Fontes.PLANILHA)
+        )
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            lista.forEach { t ->
+                db.update("transacoes", ContentValues().apply { put("fatura", Normalizador.faturaDe(t.data, cartao).toString()) },
+                    "id = ?", arrayOf(t.id.toString()))
+            }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+        Eventos.avisar()
+    }
+
+    // ---------------- Categorias ----------------
+
+    fun categorias(): List<String> =
+        readableDatabase.rawQuery("SELECT nome FROM categorias ORDER BY nome COLLATE LOCALIZED", null).use { c ->
+            buildList { while (c.moveToNext()) add(c.getString(0)) }
+        }
+
+    fun adicionarCategoria(nome: String) {
+        val n = nome.trim()
+        if (n.isEmpty()) return
+        writableDatabase.insertWithOnConflict("categorias", null, ContentValues().apply { put("nome", n) }, SQLiteDatabase.CONFLICT_IGNORE)
+        Eventos.avisar()
+    }
+
+    fun removerCategoria(nome: String) {
+        writableDatabase.delete("categorias", "nome = ?", arrayOf(nome))
+        Eventos.avisar()
+    }
+
+    // ---------------- Memória de estabelecimentos ----------------
+
+    fun regras(): List<RegraEstabelecimento> =
+        readableDatabase.query("estabelecimentos", null, null, null, null, null, "chave").use { c ->
+            buildList {
+                while (c.moveToNext()) add(
+                    RegraEstabelecimento(c.str("chave")!!, c.str("exemplo")!!, c.str("nome_amigavel"), c.str("categoria")!!, c.int("usos")!!)
+                )
+            }
+        }
+
+    fun salvarRegra(r: RegraEstabelecimento) {
+        writableDatabase.insertWithOnConflict("estabelecimentos", null, ContentValues().apply {
+            put("chave", r.chave); put("exemplo", r.exemplo); put("nome_amigavel", r.nomeAmigavel?.ifBlank { null })
+            put("categoria", r.categoria); put("usos", r.usos); put("atualizado_em", System.currentTimeMillis())
+        }, SQLiteDatabase.CONFLICT_REPLACE)
+        Eventos.avisar()
+    }
+
+    fun excluirRegra(chave: String) {
+        writableDatabase.delete("estabelecimentos", "chave = ?", arrayOf(chave))
+        Eventos.avisar()
+    }
+
+    fun registrarUso(chave: String) {
+        writableDatabase.execSQL("UPDATE estabelecimentos SET usos = usos + 1 WHERE chave = ?", arrayOf(chave))
+    }
+
+    // ---------------- Notificações pendentes ----------------
+
+    fun adicionarPendente(pacote: String, app: String, titulo: String, texto: String) {
+        writableDatabase.insert("pendentes", null, ContentValues().apply {
+            put("pacote", pacote); put("app", app); put("titulo", titulo); put("texto", texto)
+            put("recebido_em", System.currentTimeMillis()); put("tentativas", 0)
+        })
+    }
+
+    fun pendentes(): List<NotificacaoPendente> =
+        readableDatabase.query("pendentes", null, null, null, null, null, "id").use { c ->
+            buildList {
+                while (c.moveToNext()) add(
+                    NotificacaoPendente(c.long("id")!!, c.str("pacote")!!, c.str("app")!!, c.str("titulo")!!,
+                        c.str("texto")!!, c.long("recebido_em")!!, c.int("tentativas")!!)
+                )
+            }
+        }
+
+    fun removerPendente(id: Long) { writableDatabase.delete("pendentes", "id = ?", arrayOf(id.toString())) }
+
+    fun falhouPendente(id: Long) {
+        writableDatabase.execSQL("UPDATE pendentes SET tentativas = tentativas + 1 WHERE id = ?", arrayOf(id))
+    }
+
+    // ---------------- Backup ----------------
+
+    fun substituirTudo(tx: List<Transacao>, regras: List<RegraEstabelecimento>, cartoes: List<Cartao>, categorias: List<String>) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            listOf("transacoes", "estabelecimentos", "cartoes", "categorias").forEach { db.delete(it, null, null) }
+            cartoes.forEach { k ->
+                db.insert("cartoes", null, ContentValues().apply {
+                    put("id", k.id); put("nome", k.nome); put("banco", k.banco)
+                    put("dia_fechamento", k.diaFechamento); put("dia_vencimento", k.diaVencimento)
+                })
+            }
+            categorias.forEach { db.insert("categorias", null, ContentValues().apply { put("nome", it) }) }
+            regras.forEach { r ->
+                db.insert("estabelecimentos", null, ContentValues().apply {
+                    put("chave", r.chave); put("exemplo", r.exemplo); put("nome_amigavel", r.nomeAmigavel)
+                    put("categoria", r.categoria); put("usos", r.usos); put("atualizado_em", System.currentTimeMillis())
+                })
+            }
+            tx.forEach { t -> db.insert("transacoes", null, t.valores().apply { put("id", t.id); put("criado_em", System.currentTimeMillis()) }) }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+        Eventos.avisar()
+    }
+}

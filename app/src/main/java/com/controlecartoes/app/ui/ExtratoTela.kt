@@ -1,0 +1,238 @@
+@file:OptIn(ExperimentalMaterial3Api::class)
+
+package com.controlecartoes.app.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.controlecartoes.app.dados.BancoDados
+import com.controlecartoes.app.dados.Cartao
+import com.controlecartoes.app.dados.Eventos
+import com.controlecartoes.app.dados.Memoria
+import com.controlecartoes.app.dados.Normalizador
+import com.controlecartoes.app.dados.RegraEstabelecimento
+import com.controlecartoes.app.dados.Transacao
+import com.controlecartoes.app.ia.Configuracoes
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.time.LocalDate
+import java.time.YearMonth
+
+@Composable
+fun ExtratoTela(modifier: Modifier, irParaAjustes: () -> Unit) {
+    val ctx = LocalContext.current
+    val db = remember { BancoDados.get(ctx) }
+    val mud by Eventos.mudancas.collectAsState()
+
+    var modoFatura by rememberSaveable { mutableStateOf(true) }
+    var cartoes by remember { mutableStateOf(emptyList<Cartao>()) }
+    var cartaoId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var faturaTxt by rememberSaveable { mutableStateOf<String?>(null) }
+    var inicioTxt by rememberSaveable { mutableStateOf(LocalDate.now().withDayOfMonth(1).toString()) }
+    var fimTxt by rememberSaveable { mutableStateOf(YearMonth.now().atEndOfMonth().toString()) }
+    var ocultarEntradas by rememberSaveable { mutableStateOf(false) }
+    var filtroCategoria by rememberSaveable { mutableStateOf<String?>(null) }
+    var lista by remember { mutableStateOf(emptyList<Transacao>()) }
+    var regras by remember { mutableStateOf(emptyList<RegraEstabelecimento>()) }
+    var editando by remember { mutableStateOf<Transacao?>(null) }
+    var novo by remember { mutableStateOf(false) }
+    val versaoNova = remember(mud) { Configuracoes(ctx).versaoDisponivel }
+
+    val cartao = cartoes.firstOrNull { it.id == cartaoId } ?: cartoes.firstOrNull()
+    val fatura = faturaTxt?.let { YearMonth.parse(it) } ?: Normalizador.faturaDe(LocalDate.now(), cartao)
+    val inicio = LocalDate.parse(inicioTxt)
+    val fim = LocalDate.parse(fimTxt)
+
+    LaunchedEffect(mud) { cartoes = withContext(Dispatchers.IO) { db.cartoes() } }
+    LaunchedEffect(mud, modoFatura, cartao?.id, fatura, inicio, fim) {
+        withContext(Dispatchers.IO) {
+            regras = db.regras()
+            lista = if (modoFatura) cartao?.let { db.porFatura(it.id, fatura) } ?: emptyList() else db.porPeriodo(inicio, fim)
+        }
+    }
+
+    val gastos = lista.filter { !it.entrada }.sumOf { it.valor }
+    val entradas = lista.filter { it.entrada }.sumOf { -it.valor }
+    val porCategoria = lista.filter { !it.entrada }.groupBy { it.categoria }
+        .mapValues { (_, v) -> v.sumOf { it.valor } }.toList().sortedByDescending { it.second }
+    val visiveis = lista.filter { (!ocultarEntradas || !it.entrada) && (filtroCategoria == null || it.categoria == filtroCategoria) }
+
+    Box(modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 96.dp)) {
+            item {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Controle de Cartões", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+
+                    if (versaoNova != null) {
+                        Secao(null) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("🚀 Versão $versaoNova disponível", Modifier.weight(1f))
+                                TextButton(onClick = irParaAjustes) { Text("Atualizar") }
+                            }
+                        }
+                    }
+                    if (modoFatura && cartao != null && cartao.diaFechamento == 0) {
+                        Secao(null) {
+                            Text("Configure o dia de fechamento e vencimento do ${cartao.nome} para as compras caírem na fatura certa.")
+                            TextButton(onClick = irParaAjustes) { Text("Configurar cartão") }
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(modoFatura, { modoFatura = true; filtroCategoria = null }, label = { Text("💳 Por fatura") })
+                        FilterChip(!modoFatura, { modoFatura = false; filtroCategoria = null }, label = { Text("📅 Por período") })
+                    }
+
+                    if (modoFatura) {
+                        if (cartoes.size > 1) {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(cartoes) { k -> FilterChip(cartao?.id == k.id, { cartaoId = k.id; faturaTxt = null }, label = { Text(k.nome) }) }
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                            TextButton(onClick = { faturaTxt = fatura.minusMonths(1).toString() }) { Text("‹", style = MaterialTheme.typography.headlineSmall) }
+                            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("Fatura de ${nomeMes(fatura)}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                if (cartao != null && cartao.diaVencimento > 0) {
+                                    val venc = fatura.atDay(minOf(cartao.diaVencimento, fatura.lengthOfMonth()))
+                                    Text("${cartao.nome} · vence ${dataCurta(venc)}", style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            TextButton(onClick = { faturaTxt = fatura.plusMonths(1).toString() }) { Text("›", style = MaterialTheme.typography.headlineSmall) }
+                        }
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedButton(onClick = { escolherData(ctx, inicio) { inicioTxt = it.toString() } }, modifier = Modifier.weight(1f)) { Text("De ${dataCurta(inicio)}") }
+                            OutlinedButton(onClick = { escolherData(ctx, fim) { fimTxt = it.toString() } }, modifier = Modifier.weight(1f)) { Text("Até ${dataCurta(fim)}") }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            val ym = YearMonth.from(inicio)
+                            TextButton(onClick = { val m = ym.minusMonths(1); inicioTxt = m.atDay(1).toString(); fimTxt = m.atEndOfMonth().toString() }) { Text("‹ mês anterior") }
+                            Spacer(Modifier.weight(1f))
+                            TextButton(onClick = { val m = ym.plusMonths(1); inicioTxt = m.atDay(1).toString(); fimTxt = m.atEndOfMonth().toString() }) { Text("próximo mês ›") }
+                        }
+                    }
+
+                    // Resumo
+                    Secao(null) {
+                        Row(Modifier.fillMaxWidth()) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Gastos", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(moeda(gastos), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = VERMELHO)
+                            }
+                            Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                                Text(if (modoFatura) "Estornos/créditos" else "Entradas", style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(moeda(entradas), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = VERDE)
+                            }
+                        }
+                        if (modoFatura) {
+                            HorizontalDivider()
+                            Row(Modifier.fillMaxWidth()) {
+                                Text("Total da fatura", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                                Text(moeda(gastos - entradas), fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
+                    // Gastos por categoria
+                    if (porCategoria.isNotEmpty()) {
+                        Secao("Gastos por categoria") {
+                            porCategoria.forEach { (cat, v) ->
+                                val frac = if (gastos > 0) (v / gastos).toFloat() else 0f
+                                val sel = filtroCategoria == cat
+                                Column(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .background(if (sel) corCategoria(cat).copy(alpha = 0.10f) else MaterialTheme.colorScheme.surface, RoundedCornerShape(8.dp))
+                                        .clickable { filtroCategoria = if (sel) null else cat }
+                                        .padding(vertical = 4.dp, horizontal = 4.dp)
+                                ) {
+                                    Row {
+                                        Text(cat, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal)
+                                        Text("${moeda(v)}  ·  ${(frac * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    Box(Modifier.fillMaxWidth().height(8.dp).background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(4.dp))) {
+                                        Box(Modifier.fillMaxWidth(frac.coerceIn(0.01f, 1f)).fillMaxHeight().background(corCategoria(cat), RoundedCornerShape(4.dp)))
+                                    }
+                                }
+                            }
+                            if (filtroCategoria != null) TextButton(onClick = { filtroCategoria = null }) { Text("Mostrar todas as categorias") }
+                        }
+                    }
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Movimentações (${visiveis.size})", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        FilterChip(ocultarEntradas, { ocultarEntradas = !ocultarEntradas }, label = { Text("Ocultar entradas") })
+                    }
+                }
+            }
+
+            if (visiveis.isEmpty()) {
+                item {
+                    Text(
+                        "Nenhuma movimentação aqui. Importe a fatura na aba Importar ou toque em + para lançar.",
+                        Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            visiveis.groupBy { it.data }.toSortedMap(compareByDescending { it }).forEach { (dia, txs) ->
+                item(key = "d$dia") {
+                    Text(
+                        dataTitulo(dia),
+                        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).padding(horizontal = 16.dp, vertical = 6.dp),
+                        style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                items(txs, key = { it.id }) { t ->
+                    Box(Modifier.background(MaterialTheme.colorScheme.surface)) {
+                        TransacaoLinha(t, Memoria.nomeAmigavel(t.estabelecimento, regras)) { editando = t }
+                    }
+                }
+            }
+        }
+
+        FloatingActionButton(onClick = { novo = true }, modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp)) {
+            Text("＋", style = MaterialTheme.typography.headlineSmall)
+        }
+    }
+
+    if (editando != null) EditarDialogo(editando) { editando = null }
+    if (novo) EditarDialogo(null) { novo = false }
+}
