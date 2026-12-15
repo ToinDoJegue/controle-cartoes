@@ -100,3 +100,6 @@ data class Relatorio(
     /** true = veio do celular principal (modo Acompanhamento). */
     val remoto: Boolean = false,
 )
+
+/** Limite mensal de gastos de uma categoria. Avisa ao chegar em [avisoPct]% e ao passar de 100%. */
+data class Limite(val categoria: String, val valor: Double, val avisoPct: Int = 80)

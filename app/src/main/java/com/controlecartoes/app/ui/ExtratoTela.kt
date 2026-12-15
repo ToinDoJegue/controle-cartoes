@@ -98,7 +98,13 @@ fun ExtratoTela(modifier: Modifier, irParaAjustes: () -> Unit, somenteLeitura: B
         Navegacao.destino.value = null
     }
 
-    LaunchedEffect(mud) { cartoes = withContext(Dispatchers.IO) { db.cartoes() } }
+    var usosLimites by remember { mutableStateOf(emptyList<com.controlecartoes.app.alertas.UsoLimite>()) }
+    LaunchedEffect(mud) {
+        withContext(Dispatchers.IO) {
+            cartoes = db.cartoes()
+            usosLimites = com.controlecartoes.app.alertas.Limites.calcular(db.todas(), db.limites(), YearMonth.now())
+        }
+    }
     LaunchedEffect(mud, modoFatura, cartao?.id, fatura, inicio, fim) {
         withContext(Dispatchers.IO) {
             regras = db.regras()
@@ -151,6 +157,8 @@ fun ExtratoTela(modifier: Modifier, irParaAjustes: () -> Unit, somenteLeitura: B
                             TextButton(onClick = irParaAjustes) { Text("Configurar cartão") }
                         }
                     }
+
+                    CartaoLimites(usosLimites, YearMonth.now())
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(modoFatura, { modoFatura = true; filtroCategoria = null }, label = { Text("💳 Por fatura") })

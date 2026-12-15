@@ -21,7 +21,7 @@ data class NotificacaoPendente(
 )
 
 class BancoDados private constructor(private val contexto: Context) :
-    SQLiteOpenHelper(contexto, "controle_cartoes.db", null, 2) {
+    SQLiteOpenHelper(contexto, "controle_cartoes.db", null, 3) {
 
     companion object {
         @Volatile private var instancia: BancoDados? = null
@@ -68,6 +68,30 @@ class BancoDados private constructor(private val contexto: Context) :
             put("dia_fechamento", 0); put("dia_vencimento", 0)
         })
         criarRelatorios(db)
+        criarLimites(db)
+    }
+
+    private fun criarLimites(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS limites (categoria TEXT PRIMARY KEY, valor REAL NOT NULL, aviso_pct INTEGER NOT NULL DEFAULT 80)")
+    }
+
+    // ---------------- Limites ----------------
+
+    fun limites(): List<Limite> =
+        readableDatabase.query("limites", null, null, null, null, null, "categoria").use { c ->
+            buildList { while (c.moveToNext()) add(Limite(c.str("categoria")!!, c.getDouble(c.getColumnIndexOrThrow("valor")), c.int("aviso_pct")!!)) }
+        }
+
+    fun salvarLimite(l: Limite) {
+        writableDatabase.insertWithOnConflict("limites", null, ContentValues().apply {
+            put("categoria", l.categoria); put("valor", l.valor); put("aviso_pct", l.avisoPct)
+        }, SQLiteDatabase.CONFLICT_REPLACE)
+        mudou()
+    }
+
+    fun excluirLimite(categoria: String) {
+        writableDatabase.delete("limites", "categoria = ?", arrayOf(categoria))
+        mudou()
     }
 
     private fun criarRelatorios(db: SQLiteDatabase) {
@@ -81,12 +105,14 @@ class BancoDados private constructor(private val contexto: Context) :
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) criarRelatorios(db)
+        if (oldVersion < 3) criarLimites(db)
     }
 
     /** Avisa as telas e, no celular principal, agenda o backup para daqui a pouco. */
     private fun mudou() {
         Eventos.avisar()
         com.controlecartoes.app.tarefas.Agendador.backupEmBreve(contexto)
+        com.controlecartoes.app.alertas.Limites.verificarEmSegundoPlano(contexto)
     }
 
     // ---------------- Relatórios ----------------
@@ -364,12 +390,16 @@ class BancoDados private constructor(private val contexto: Context) :
      */
     fun substituirTudo(
         tx: List<Transacao>, regras: List<RegraEstabelecimento>, cartoes: List<Cartao>, categorias: List<String>,
-        relatorios: List<Relatorio>, espelho: Boolean,
+        relatorios: List<Relatorio>, limites: List<Limite>?, espelho: Boolean,
     ) {
         val db = writableDatabase
         db.beginTransaction()
         try {
             listOf("transacoes", "estabelecimentos", "cartoes", "categorias").forEach { db.delete(it, null, null) }
+            if (limites != null) {
+                db.delete("limites", null, null)
+                limites.forEach { l -> db.insert("limites", null, ContentValues().apply { put("categoria", l.categoria); put("valor", l.valor); put("aviso_pct", l.avisoPct) }) }
+            }
             if (espelho) db.delete("relatorios", "remoto = 1", null) else db.delete("relatorios", null, null)
             relatorios.forEach { r ->
                 db.insert("relatorios", null, ContentValues().apply {

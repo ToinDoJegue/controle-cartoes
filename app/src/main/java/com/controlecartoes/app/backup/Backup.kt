@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.core.content.FileProvider
 import com.controlecartoes.app.dados.BancoDados
 import com.controlecartoes.app.dados.Cartao
+import com.controlecartoes.app.dados.Limite
 import com.controlecartoes.app.dados.RegraEstabelecimento
 import com.controlecartoes.app.dados.Relatorio
 import com.controlecartoes.app.dados.Transacao
@@ -102,6 +103,9 @@ object Backup {
             put("app", "ControleCartoes"); put("versaoBackup", 2); put("geradoEm", System.currentTimeMillis())
             put("transacoes", tx); put("estabelecimentos", regras); put("cartoes", cartoes)
             put("categorias", JSONArray(db.categorias())); put("relatorios", relatorios)
+            put("limites", JSONArray().apply {
+                db.limites().forEach { l -> put(JSONObject().put("categoria", l.categoria).put("valor", l.valor).put("avisoPct", l.avisoPct)) }
+            })
         }
     }
 
@@ -155,7 +159,11 @@ object Backup {
                 )
             }
         } ?: emptyList()
-        BancoDados.get(ctx).substituirTudo(txs, regras, cartoes, categorias, relatorios, espelho)
+        val limites = j.optJSONArray("limites")?.let { a ->
+            (0 until a.length()).map { i -> a.getJSONObject(i).let { Limite(it.getString("categoria"), it.getDouble("valor"), it.optInt("avisoPct", 80)) } }
+        }
+        BancoDados.get(ctx).substituirTudo(txs, regras, cartoes, categorias, relatorios, limites, espelho)
+        com.controlecartoes.app.alertas.Limites.verificar(ctx)
         if (espelho) Configuracoes(ctx).dadosGeradosEm = j.optLong("geradoEm")
         return txs.size
     }

@@ -243,6 +243,8 @@ fun AjustesTela(modifier: Modifier, tema: String, onTema: (String) -> Unit, modo
             }
         }
 
+        item { SecaoLimites() }
+
         // ---------- Categorias ----------
         item {
             Secao("Categorias") {
