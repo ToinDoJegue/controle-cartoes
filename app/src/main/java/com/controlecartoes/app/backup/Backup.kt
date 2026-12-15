@@ -2,21 +2,29 @@ package com.controlecartoes.app.backup
 
 import android.content.Context
 import android.net.Uri
+import androidx.core.content.FileProvider
 import com.controlecartoes.app.dados.BancoDados
 import com.controlecartoes.app.dados.Cartao
 import com.controlecartoes.app.dados.RegraEstabelecimento
+import com.controlecartoes.app.dados.Relatorio
 import com.controlecartoes.app.dados.Transacao
 import com.controlecartoes.app.ia.Configuracoes
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.time.LocalDate
 import java.time.YearMonth
 
-/** Backup em um arquivo escolhido por você (ex.: uma pasta do Google Drive). */
+/**
+ * Backup num arquivo escolhido por você (ex.: Google Drive). O mesmo arquivo serve para o
+ * celular em modo Acompanhamento ver os dados.
+ */
 object Backup {
 
+    /** Celular principal: grava o backup no arquivo escolhido. */
     fun automatico(ctx: Context) {
         val config = Configuracoes(ctx)
+        if (config.acompanhamento) return
         val uri = config.uriBackup ?: return
         try {
             salvar(ctx, Uri.parse(uri))
@@ -28,9 +36,33 @@ object Backup {
     }
 
     fun salvar(ctx: Context, uri: Uri) {
-        val json = gerarJson(BancoDados.get(ctx)).toString(1)
+        val json = gerarJson(BancoDados.get(ctx)).toString()
         ctx.contentResolver.openOutputStream(uri, "wt")?.use { it.write(json.toByteArray(Charsets.UTF_8)) }
             ?: throw IllegalStateException("não foi possível abrir o arquivo de backup")
+    }
+
+    /** Gera um arquivo para mandar por WhatsApp/e-mail para o celular que acompanha. */
+    fun arquivoParaCompartilhar(ctx: Context): Uri {
+        val pasta = File(ctx.cacheDir, "compartilhar").apply { mkdirs() }
+        val arquivo = File(pasta, "controle-cartoes-dados.json")
+        arquivo.writeText(gerarJson(BancoDados.get(ctx)).toString(), Charsets.UTF_8)
+        return FileProvider.getUriForFile(ctx, "${ctx.packageName}.arquivos", arquivo)
+    }
+
+    /** Modo Acompanhamento: lê o arquivo do celular principal e atualiza os dados daqui. */
+    fun sincronizarEspelho(ctx: Context): Int? {
+        val config = Configuracoes(ctx)
+        if (!config.acompanhamento) return null
+        val uri = config.uriEspelho ?: return null
+        return try {
+            val n = importar(ctx, Uri.parse(uri), espelho = true)
+            config.ultimaSincronizacao = System.currentTimeMillis()
+            config.erroSincronizacao = null
+            n
+        } catch (e: Exception) {
+            config.erroSincronizacao = e.message ?: e.toString()
+            null
+        }
     }
 
     fun gerarJson(db: BancoDados): JSONObject {
@@ -58,23 +90,34 @@ object Backup {
                 put("diaFechamento", k.diaFechamento); put("diaVencimento", k.diaVencimento)
             })
         }
+        // relatórios gerados no celular que acompanha não voltam para cá
+        val relatorios = JSONArray()
+        db.relatorios().filter { !it.remoto }.forEach { r ->
+            relatorios.put(JSONObject().apply {
+                put("criadoEm", r.criadoEm); put("inicio", r.inicio.toString()); put("fim", r.fim.toString())
+                put("titulo", r.titulo); put("dados", r.dados); put("analise", r.analise)
+            })
+        }
         return JSONObject().apply {
-            put("app", "ControleCartoes"); put("versaoBackup", 1); put("geradoEm", System.currentTimeMillis())
+            put("app", "ControleCartoes"); put("versaoBackup", 2); put("geradoEm", System.currentTimeMillis())
             put("transacoes", tx); put("estabelecimentos", regras); put("cartoes", cartoes)
-            put("categorias", JSONArray(db.categorias()))
+            put("categorias", JSONArray(db.categorias())); put("relatorios", relatorios)
         }
     }
 
-    private fun JSONObject.strOuNull(k: String) = if (isNull(k) || !has(k)) null else getString(k)
-    private fun JSONObject.intOuNull(k: String) = if (isNull(k) || !has(k)) null else getInt(k)
-    private fun JSONObject.longOuNull(k: String) = if (isNull(k) || !has(k)) null else getLong(k)
+    private fun JSONObject.strOuNull(k: String) = if (!has(k) || isNull(k)) null else getString(k)
+    private fun JSONObject.intOuNull(k: String) = if (!has(k) || isNull(k)) null else getInt(k)
+    private fun JSONObject.longOuNull(k: String) = if (!has(k) || isNull(k)) null else getLong(k)
 
-    /** Retorna a quantidade de transações restauradas. */
-    fun restaurar(ctx: Context, uri: Uri): Int {
+    /** Restaura um backup (celular principal). Retorna a quantidade de transações. */
+    fun restaurar(ctx: Context, uri: Uri): Int = importar(ctx, uri, espelho = false)
+
+    /** Lê o arquivo e troca os dados. Retorna a quantidade de transações. */
+    fun importar(ctx: Context, uri: Uri, espelho: Boolean): Int {
         val texto = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
             ?: throw IllegalStateException("não foi possível ler o arquivo")
         val j = JSONObject(texto)
-        require(j.optString("app") == "ControleCartoes") { "este arquivo não é um backup do app" }
+        require(j.optString("app") == "ControleCartoes") { "este arquivo não é do Controle de Cartões" }
         val txs = j.getJSONArray("transacoes").let { a ->
             (0 until a.length()).map { i ->
                 val o = a.getJSONObject(i)
@@ -102,7 +145,18 @@ object Backup {
             }
         }
         val categorias = j.getJSONArray("categorias").let { a -> (0 until a.length()).map { a.getString(it) } }
-        BancoDados.get(ctx).substituirTudo(txs, regras, cartoes, categorias)
+        val relatorios = j.optJSONArray("relatorios")?.let { a ->
+            (0 until a.length()).map { i ->
+                val o = a.getJSONObject(i)
+                Relatorio(
+                    criadoEm = o.getLong("criadoEm"), inicio = LocalDate.parse(o.getString("inicio")),
+                    fim = LocalDate.parse(o.getString("fim")), titulo = o.getString("titulo"),
+                    dados = o.getString("dados"), analise = o.strOuNull("analise"),
+                )
+            }
+        } ?: emptyList()
+        BancoDados.get(ctx).substituirTudo(txs, regras, cartoes, categorias, relatorios, espelho)
+        if (espelho) Configuracoes(ctx).dadosGeradosEm = j.optLong("geradoEm")
         return txs.size
     }
 }

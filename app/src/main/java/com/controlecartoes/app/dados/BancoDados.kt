@@ -20,8 +20,8 @@ data class NotificacaoPendente(
     val texto: String, val recebidoEm: Long, val tentativas: Int,
 )
 
-class BancoDados private constructor(ctx: Context) :
-    SQLiteOpenHelper(ctx, "controle_cartoes.db", null, 1) {
+class BancoDados private constructor(private val contexto: Context) :
+    SQLiteOpenHelper(contexto, "controle_cartoes.db", null, 2) {
 
     companion object {
         @Volatile private var instancia: BancoDados? = null
@@ -67,9 +67,56 @@ class BancoDados private constructor(ctx: Context) :
             put("nome", "Cartão Inter"); put("banco", "Inter")
             put("dia_fechamento", 0); put("dia_vencimento", 0)
         })
+        criarRelatorios(db)
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+    private fun criarRelatorios(db: SQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE IF NOT EXISTS relatorios (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, criado_em INTEGER NOT NULL,
+                inicio TEXT NOT NULL, fim TEXT NOT NULL, titulo TEXT NOT NULL,
+                dados TEXT NOT NULL, analise TEXT, remoto INTEGER NOT NULL DEFAULT 0)"""
+        )
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) criarRelatorios(db)
+    }
+
+    /** Avisa as telas e, no celular principal, agenda o backup para daqui a pouco. */
+    private fun mudou() {
+        Eventos.avisar()
+        com.controlecartoes.app.tarefas.Agendador.backupEmBreve(contexto)
+    }
+
+    // ---------------- Relatórios ----------------
+
+    private fun Cursor.relatorio() = Relatorio(
+        id = long("id")!!, criadoEm = long("criado_em")!!,
+        inicio = LocalDate.parse(str("inicio")), fim = LocalDate.parse(str("fim")),
+        titulo = str("titulo")!!, dados = str("dados")!!, analise = str("analise"), remoto = int("remoto") == 1,
+    )
+
+    fun relatorios(): List<Relatorio> =
+        readableDatabase.query("relatorios", null, null, null, null, null, "criado_em DESC").use { c ->
+            buildList { while (c.moveToNext()) add(c.relatorio()) }
+        }
+
+    fun salvarRelatorio(r: Relatorio): Long {
+        val v = ContentValues().apply {
+            put("criado_em", r.criadoEm); put("inicio", r.inicio.toString()); put("fim", r.fim.toString())
+            put("titulo", r.titulo); put("dados", r.dados); put("analise", r.analise); put("remoto", if (r.remoto) 1 else 0)
+        }
+        val id = if (r.id == 0L) writableDatabase.insert("relatorios", null, v)
+        else { writableDatabase.update("relatorios", v, "id = ?", arrayOf(r.id.toString())); r.id }
+        mudou()
+        return id
+    }
+
+    fun excluirRelatorio(id: Long) {
+        writableDatabase.delete("relatorios", "id = ?", arrayOf(id.toString()))
+        mudou()
+    }
 
     // ---------------- Transações ----------------
 
@@ -113,7 +160,7 @@ class BancoDados private constructor(ctx: Context) :
 
     fun inserir(t: Transacao): Long {
         val v = t.valores().apply { put("criado_em", System.currentTimeMillis()) }
-        return writableDatabase.insert("transacoes", null, v).also { Eventos.avisar() }
+        return writableDatabase.insert("transacoes", null, v).also { mudou() }
     }
 
     fun inserirVarias(lista: List<Transacao>) {
@@ -123,17 +170,17 @@ class BancoDados private constructor(ctx: Context) :
             lista.forEach { db.insert("transacoes", null, it.valores().apply { put("criado_em", System.currentTimeMillis()) }) }
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
-        Eventos.avisar()
+        mudou()
     }
 
     fun atualizar(t: Transacao) {
         writableDatabase.update("transacoes", t.valores(), "id = ?", arrayOf(t.id.toString()))
-        Eventos.avisar()
+        mudou()
     }
 
     fun excluir(id: Long) {
         writableDatabase.delete("transacoes", "id = ?", arrayOf(id.toString()))
-        Eventos.avisar()
+        mudou()
     }
 
     fun excluirVarias(ids: List<Long>) {
@@ -144,7 +191,7 @@ class BancoDados private constructor(ctx: Context) :
             ids.forEach { db.delete("transacoes", "id = ?", arrayOf(it.toString())) }
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
-        Eventos.avisar()
+        mudou()
     }
 
     fun transacao(id: Long) = consultarTx("id = ?", arrayOf(id.toString())).firstOrNull()
@@ -156,6 +203,9 @@ class BancoDados private constructor(ctx: Context) :
         consultarTx("data >= ? AND data <= ?", arrayOf(inicio.toString(), fim.toString()))
 
     fun paraRevisar() = consultarTx("revisar = 1", null)
+
+    fun contarTransacoes(): Int =
+        readableDatabase.rawQuery("SELECT COUNT(*) FROM transacoes", null).use { it.moveToFirst(); it.getInt(0) }
 
     fun contarRevisar(): Int =
         readableDatabase.rawQuery("SELECT COUNT(*) FROM transacoes WHERE revisar = 1", null).use { it.moveToFirst(); it.getInt(0) }
@@ -172,7 +222,7 @@ class BancoDados private constructor(ctx: Context) :
             ids.forEach { db.update("transacoes", ContentValues().apply { put("categoria", categoria); put("revisar", 0) }, "id = ?", arrayOf(it.toString())) }
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
-        Eventos.avisar()
+        mudou()
     }
 
     fun faturasExistentes(cartaoId: Long): List<YearMonth> =
@@ -199,13 +249,13 @@ class BancoDados private constructor(ctx: Context) :
         }
         val id = if (k.id == 0L) writableDatabase.insert("cartoes", null, v)
         else { writableDatabase.update("cartoes", v, "id = ?", arrayOf(k.id.toString())); k.id }
-        Eventos.avisar()
+        mudou()
         return id
     }
 
     fun excluirCartao(id: Long) {
         writableDatabase.delete("cartoes", "id = ?", arrayOf(id.toString()))
-        Eventos.avisar()
+        mudou()
     }
 
     /** Cartão mais provável para um banco (pelo nome), ou o primeiro. */
@@ -231,7 +281,7 @@ class BancoDados private constructor(ctx: Context) :
             }
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
-        Eventos.avisar()
+        mudou()
     }
 
     // ---------------- Categorias ----------------
@@ -245,12 +295,12 @@ class BancoDados private constructor(ctx: Context) :
         val n = nome.trim()
         if (n.isEmpty()) return
         writableDatabase.insertWithOnConflict("categorias", null, ContentValues().apply { put("nome", n) }, SQLiteDatabase.CONFLICT_IGNORE)
-        Eventos.avisar()
+        mudou()
     }
 
     fun removerCategoria(nome: String) {
         writableDatabase.delete("categorias", "nome = ?", arrayOf(nome))
-        Eventos.avisar()
+        mudou()
     }
 
     // ---------------- Memória de estabelecimentos ----------------
@@ -269,12 +319,12 @@ class BancoDados private constructor(ctx: Context) :
             put("chave", r.chave); put("exemplo", r.exemplo); put("nome_amigavel", r.nomeAmigavel?.ifBlank { null })
             put("categoria", r.categoria); put("usos", r.usos); put("atualizado_em", System.currentTimeMillis())
         }, SQLiteDatabase.CONFLICT_REPLACE)
-        Eventos.avisar()
+        mudou()
     }
 
     fun excluirRegra(chave: String) {
         writableDatabase.delete("estabelecimentos", "chave = ?", arrayOf(chave))
-        Eventos.avisar()
+        mudou()
     }
 
     fun registrarUso(chave: String) {
@@ -308,11 +358,25 @@ class BancoDados private constructor(ctx: Context) :
 
     // ---------------- Backup ----------------
 
-    fun substituirTudo(tx: List<Transacao>, regras: List<RegraEstabelecimento>, cartoes: List<Cartao>, categorias: List<String>) {
+    /**
+     * Troca tudo pelo conteúdo de um backup. Com [espelho] = true (modo Acompanhamento),
+     * os relatórios gerados neste celular são mantidos e os do celular principal são trocados.
+     */
+    fun substituirTudo(
+        tx: List<Transacao>, regras: List<RegraEstabelecimento>, cartoes: List<Cartao>, categorias: List<String>,
+        relatorios: List<Relatorio>, espelho: Boolean,
+    ) {
         val db = writableDatabase
         db.beginTransaction()
         try {
             listOf("transacoes", "estabelecimentos", "cartoes", "categorias").forEach { db.delete(it, null, null) }
+            if (espelho) db.delete("relatorios", "remoto = 1", null) else db.delete("relatorios", null, null)
+            relatorios.forEach { r ->
+                db.insert("relatorios", null, ContentValues().apply {
+                    put("criado_em", r.criadoEm); put("inicio", r.inicio.toString()); put("fim", r.fim.toString())
+                    put("titulo", r.titulo); put("dados", r.dados); put("analise", r.analise); put("remoto", if (espelho) 1 else 0)
+                })
+            }
             cartoes.forEach { k ->
                 db.insert("cartoes", null, ContentValues().apply {
                     put("id", k.id); put("nome", k.nome); put("banco", k.banco)

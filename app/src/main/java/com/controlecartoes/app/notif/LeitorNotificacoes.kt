@@ -24,6 +24,7 @@ class LeitorNotificacoes : NotificationListenerService() {
             if (titulo.isBlank() && texto.isBlank()) return
 
             val config = Configuracoes(this)
+            if (config.acompanhamento) return // celular que só acompanha não lê notificações
             val nomeApp = runCatching {
                 packageManager.getApplicationLabel(packageManager.getApplicationInfo(pacote, 0)).toString()
             }.getOrDefault(pacote)

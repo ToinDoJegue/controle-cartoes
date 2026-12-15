@@ -67,7 +67,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 
 @Composable
-fun AjustesTela(modifier: Modifier, tema: String, onTema: (String) -> Unit) {
+fun AjustesTela(modifier: Modifier, tema: String, onTema: (String) -> Unit, modo: String, onTrocarModo: (String) -> Unit) {
+    val acomp = modo == Configuracoes.MODO_ACOMPANHAMENTO
     val ctx = LocalContext.current
     val db = remember { BancoDados.get(ctx) }
     val config = remember { Configuracoes(ctx) }
@@ -119,6 +120,8 @@ fun AjustesTela(modifier: Modifier, tema: String, onTema: (String) -> Unit) {
 
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { Text("Ajustes", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold) }
+
+        if (acomp) item { SecaoOrigemDados() }
 
         // ---------- Atualizações ----------
         item {
@@ -188,6 +191,7 @@ fun AjustesTela(modifier: Modifier, tema: String, onTema: (String) -> Unit) {
             }
         }
 
+        if (!acomp) {
         // ---------- Notificações ----------
         item {
             Secao("Leitura das notificações do banco") {
@@ -297,6 +301,11 @@ fun AjustesTela(modifier: Modifier, tema: String, onTema: (String) -> Unit) {
                 }
             }
         }
+
+        item { SecaoCompartilharAcompanhamento(temBackup = config.uriBackup != null) }
+        }
+
+        item { SecaoModo(modo, onTrocarModo) }
 
         // ---------- Aparência ----------
         item {

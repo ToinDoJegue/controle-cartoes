@@ -15,7 +15,8 @@ class TarefasJobService : JobService() {
             try {
                 when (params.jobId) {
                     Agendador.JOB_NOTIFICACOES -> repetir = ProcessadorNotificacoes.processar(this)
-                    Agendador.JOB_BACKUP -> Backup.automatico(this)
+                    Agendador.JOB_BACKUP, Agendador.JOB_BACKUP_RAPIDO -> Backup.automatico(this)
+                    Agendador.JOB_SINCRONIZAR -> Backup.sincronizarEspelho(this)
                     Agendador.JOB_ATUALIZACAO -> Atualizador.verificar(this, avisar = true)
                 }
             } catch (_: Exception) {

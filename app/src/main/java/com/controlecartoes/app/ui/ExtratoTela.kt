@@ -56,7 +56,7 @@ import java.time.LocalDate
 import java.time.YearMonth
 
 @Composable
-fun ExtratoTela(modifier: Modifier, irParaAjustes: () -> Unit) {
+fun ExtratoTela(modifier: Modifier, irParaAjustes: () -> Unit, somenteLeitura: Boolean = false) {
     val ctx = LocalContext.current
     val db = remember { BancoDados.get(ctx) }
     val mud by Eventos.mudancas.collectAsState()
@@ -74,6 +74,7 @@ fun ExtratoTela(modifier: Modifier, irParaAjustes: () -> Unit) {
     var editando by remember { mutableStateOf<Transacao?>(null) }
     var novo by remember { mutableStateOf(false) }
     var confirmarExcluirTodas by remember { mutableStateOf(false) }
+    var detalhe by remember { mutableStateOf<Transacao?>(null) }
     val escopo = rememberCoroutineScope()
     val versaoNova = remember(mud) { Configuracoes(ctx).versaoDisponivel }
 
@@ -117,6 +118,24 @@ fun ExtratoTela(modifier: Modifier, irParaAjustes: () -> Unit) {
             item {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Controle de Cartões", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    if (somenteLeitura) {
+                        val geradoEm = remember(mud) { Configuracoes(ctx).dadosGeradosEm }
+                        val erroSinc = remember(mud) { Configuracoes(ctx).erroSincronizacao }
+                        Secao(null) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("👀 Acompanhando o celular principal", fontWeight = FontWeight.SemiBold)
+                                    Text(if (geradoEm > 0) "Dados de ${dataHora(geradoEm)}" else "Escolha o arquivo de dados em Ajustes",
+                                        style = MaterialTheme.typography.bodySmall)
+                                    erroSinc?.let { Text("Falha ao atualizar: $it", style = MaterialTheme.typography.bodySmall, color = VERMELHO) }
+                                }
+                                TextButton(onClick = {
+                                    if (Configuracoes(ctx).uriEspelho == null) irParaAjustes()
+                                    else escopo.launch(Dispatchers.IO) { com.controlecartoes.app.backup.Backup.sincronizarEspelho(ctx) }
+                                }) { Text("Atualizar") }
+                            }
+                        }
+                    }
 
                     if (versaoNova != null) {
                         Secao(null) {
@@ -126,7 +145,7 @@ fun ExtratoTela(modifier: Modifier, irParaAjustes: () -> Unit) {
                             }
                         }
                     }
-                    if (modoFatura && cartao != null && cartao.diaFechamento == 0) {
+                    if (!somenteLeitura && modoFatura && cartao != null && cartao.diaFechamento == 0) {
                         Secao(null) {
                             Text("Configure o dia de fechamento e vencimento do ${cartao.nome} para as compras caírem na fatura certa.")
                             TextButton(onClick = irParaAjustes) { Text("Configurar cartão") }
@@ -221,7 +240,7 @@ fun ExtratoTela(modifier: Modifier, irParaAjustes: () -> Unit) {
                         Text("Movimentações (${visiveis.size})", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         FilterChip(ocultarEntradas, { ocultarEntradas = !ocultarEntradas }, label = { Text("Ocultar entradas") })
                     }
-                    if (visiveis.isNotEmpty()) {
+                    if (visiveis.isNotEmpty() && !somenteLeitura) {
                         TextButton(onClick = { confirmarExcluirTodas = true }) {
                             Text("🗑️ Excluir as ${visiveis.size} movimentações mostradas", color = VERMELHO)
                         }
@@ -260,18 +279,37 @@ fun ExtratoTela(modifier: Modifier, irParaAjustes: () -> Unit) {
                 }
                 items(txs, key = { it.id }) { t ->
                     Box(Modifier.background(MaterialTheme.colorScheme.surface)) {
-                        TransacaoLinha(t, Memoria.nomeAmigavel(t.estabelecimento, regras)) { editando = t }
+                        TransacaoLinha(t, Memoria.nomeAmigavel(t.estabelecimento, regras)) { if (somenteLeitura) detalhe = t else editando = t }
                     }
                 }
             }
         }
 
-        FloatingActionButton(onClick = { novo = true }, modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp)) {
+        if (!somenteLeitura) FloatingActionButton(onClick = { novo = true }, modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp)) {
             Text("＋", style = MaterialTheme.typography.headlineSmall)
         }
     }
 
     if (editando != null) EditarDialogo(editando) { editando = null }
+    detalhe?.let { t ->
+        AlertDialog(
+            onDismissRequest = { detalhe = null },
+            title = { Text(t.estabelecimento) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Memoria.nomeAmigavel(t.estabelecimento, regras)?.let { Text(it, fontWeight = FontWeight.SemiBold) }
+                    Text("Valor: ${if (t.entrada) "+ " else ""}${moeda(kotlin.math.abs(t.valor))}")
+                    Text("Data: ${dataCurta(t.data)}${t.hora?.let { " às $it" } ?: ""}")
+                    Text("Categoria: ${t.categoria}")
+                    Text("Tipo: ${com.controlecartoes.app.dados.Tipos.rotulo(t.tipo)} · ${t.banco}")
+                    if (t.parcelaAtual != null && t.parcelaTotal != null) Text("Parcela ${t.parcelaAtual} de ${t.parcelaTotal}")
+                    t.fatura?.let { Text("Fatura de ${nomeMes(it)}") }
+                    Text("Lido por: ${com.controlecartoes.app.dados.Fontes.rotulo(t.fonte)}", style = MaterialTheme.typography.labelSmall)
+                }
+            },
+            confirmButton = { TextButton(onClick = { detalhe = null }) { Text("Fechar") } },
+        )
+    }
     if (novo) EditarDialogo(null) { novo = false }
     if (confirmarExcluirTodas) {
         val ids = visiveis.map { it.id }

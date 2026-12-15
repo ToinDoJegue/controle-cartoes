@@ -9,6 +9,15 @@ App Android que organiza as compras do cartão e da conta:
 - **Visão por fatura** (pelo dia de fechamento do cartão) ou por período livre.
 - **Backup diário** num arquivo escolhido por você (ex.: Google Drive).
 - **Avisa quando há versão nova** no GitHub e instala com um toque.
+- **Relatórios com IA**: onde mais gastam, épocas de pico, padrões, gastos recorrentes, parcelas futuras e sugestões.
+- **Modo Acompanhamento**: outro celular (ex.: da família) vê os dados e relatórios, sem poder alterar.
+
+## Modo Acompanhamento
+
+1. No celular principal: Ajustes → Backup → escolha uma pasta do Google Drive. O arquivo é atualizado ~2 min depois de cada mudança.
+2. No app do Google Drive, compartilhe `controle-cartoes-backup.json` com a outra pessoa (Leitor).
+3. No celular dela: instale o app, escolha "Só acompanhar" e selecione o arquivo (ou adicione um atalho dele em "Meu Drive" antes).
+4. Alternativa manual: Ajustes → "Enviar os dados agora" pelo WhatsApp; no outro celular, abra o arquivo com o app.
 
 Os dados ficam só no celular. A chave do Gemini fica criptografada no celular e nunca vai para o GitHub.
 

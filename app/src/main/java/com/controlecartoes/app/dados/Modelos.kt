@@ -87,3 +87,16 @@ val CATEGORIAS_PADRAO = listOf(
     "Moradia", "Contas", "Assinaturas", "Compras", "Lazer", "Educação", "Viagem",
     "Pets", "Serviços", "Transferência", "Tarifas", "Receita", "Geral",
 )
+
+/** Relatório salvo. [dados] = números calculados (JSON); [analise] = texto da IA (JSON). */
+data class Relatorio(
+    val id: Long = 0,
+    val criadoEm: Long,
+    val inicio: LocalDate,
+    val fim: LocalDate,
+    val titulo: String,
+    val dados: String,
+    val analise: String?,
+    /** true = veio do celular principal (modo Acompanhamento). */
+    val remoto: Boolean = false,
+)

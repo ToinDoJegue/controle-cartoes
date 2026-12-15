@@ -17,6 +17,8 @@ class Configuracoes(ctx: Context) {
     companion object {
         private const val ALIAS = "chave_gemini"
         const val PACOTE_INTER = "br.com.intermedium"
+        const val MODO_PRINCIPAL = "principal"
+        const val MODO_ACOMPANHAMENTO = "acompanhamento"
         const val MODELOS_PADRAO = "gemini-flash-latest, gemini-flash-lite-latest, gemini-2.5-flash"
     }
 
@@ -97,6 +99,31 @@ class Configuracoes(ctx: Context) {
     var versaoNotificada: String?
         get() = prefs.getString("versao_notificada", null)
         set(v) = prefs.edit().putString("versao_notificada", v).apply()
+
+    /** "principal" (lê notificações e faturas) ou "acompanhamento" (só visualiza o que vem do principal). */
+    var modo: String?
+        get() = prefs.getString("modo", null)
+        set(v) = prefs.edit().putString("modo", v).apply()
+
+    val acompanhamento: Boolean get() = modo == MODO_ACOMPANHAMENTO
+
+    /** Arquivo do celular principal que este celular acompanha. */
+    var uriEspelho: String?
+        get() = prefs.getString("uri_espelho", null)
+        set(v) = prefs.edit().putString("uri_espelho", v).apply()
+
+    var ultimaSincronizacao: Long
+        get() = prefs.getLong("ultima_sinc", 0)
+        set(v) = prefs.edit().putLong("ultima_sinc", v).apply()
+
+    /** Quando o celular principal gerou os dados que estão aqui. */
+    var dadosGeradosEm: Long
+        get() = prefs.getLong("dados_gerados_em", 0)
+        set(v) = prefs.edit().putLong("dados_gerados_em", v).apply()
+
+    var erroSincronizacao: String?
+        get() = prefs.getString("erro_sinc", null)
+        set(v) = prefs.edit().putString("erro_sinc", v).apply()
 
     /** Evita processar a mesma notificação duas vezes. */
     fun jaVista(assinatura: String): Boolean {
