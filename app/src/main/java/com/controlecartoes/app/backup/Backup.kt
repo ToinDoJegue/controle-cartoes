@@ -9,6 +9,7 @@ import com.controlecartoes.app.dados.Limite
 import com.controlecartoes.app.dados.RegraEstabelecimento
 import com.controlecartoes.app.dados.Relatorio
 import com.controlecartoes.app.dados.Transacao
+import com.controlecartoes.app.dados.filtrarParaAcompanhamento
 import com.controlecartoes.app.ia.Configuracoes
 import org.json.JSONArray
 import org.json.JSONObject
@@ -26,27 +27,46 @@ object Backup {
     fun automatico(ctx: Context) {
         val config = Configuracoes(ctx)
         if (config.acompanhamento) return
-        val uri = config.uriBackup ?: return
+        val uri = config.uriBackup
+        if (uri != null) {
+            try {
+                salvar(ctx, Uri.parse(uri))
+                config.ultimoBackup = System.currentTimeMillis()
+                config.erroBackup = null
+            } catch (e: Exception) {
+                config.erroBackup = e.message ?: e.toString()
+            }
+        }
+        automaticoCompartilhado(ctx)
+    }
+
+    /** Grava o arquivo compartilhado (sem cartões ocultos), se o usuário escolheu um. */
+    fun automaticoCompartilhado(ctx: Context) {
+        val config = Configuracoes(ctx)
+        if (config.acompanhamento) return
+        val uri = config.uriCompartilhado ?: return
         try {
-            salvar(ctx, Uri.parse(uri))
-            config.ultimoBackup = System.currentTimeMillis()
-            config.erroBackup = null
+            salvarCompartilhado(ctx, Uri.parse(uri))
+            config.erroCompartilhado = null
         } catch (e: Exception) {
-            config.erroBackup = e.message ?: e.toString()
+            config.erroCompartilhado = e.message ?: e.toString()
         }
     }
 
-    fun salvar(ctx: Context, uri: Uri) {
-        val json = gerarJson(BancoDados.get(ctx)).toString()
-        ctx.contentResolver.openOutputStream(uri, "wt")?.use { it.write(json.toByteArray(Charsets.UTF_8)) }
-            ?: throw IllegalStateException("não foi possível abrir o arquivo de backup")
+    fun salvar(ctx: Context, uri: Uri) = gravar(ctx, uri, gerarJson(BancoDados.get(ctx), paraAcompanhamento = false))
+
+    fun salvarCompartilhado(ctx: Context, uri: Uri) = gravar(ctx, uri, gerarJson(BancoDados.get(ctx), paraAcompanhamento = true))
+
+    private fun gravar(ctx: Context, uri: Uri, json: JSONObject) {
+        ctx.contentResolver.openOutputStream(uri, "wt")?.use { it.write(json.toString().toByteArray(Charsets.UTF_8)) }
+            ?: throw IllegalStateException("não foi possível abrir o arquivo")
     }
 
-    /** Gera um arquivo para mandar por WhatsApp/e-mail para o celular que acompanha. */
+    /** Gera um arquivo (sem cartões ocultos) para mandar por WhatsApp/e-mail para o celular que acompanha. */
     fun arquivoParaCompartilhar(ctx: Context): Uri {
         val pasta = File(ctx.cacheDir, "compartilhar").apply { mkdirs() }
         val arquivo = File(pasta, "controle-cartoes-dados.json")
-        arquivo.writeText(gerarJson(BancoDados.get(ctx)).toString(), Charsets.UTF_8)
+        arquivo.writeText(gerarJson(BancoDados.get(ctx), paraAcompanhamento = true).toString(), Charsets.UTF_8)
         return FileProvider.getUriForFile(ctx, "${ctx.packageName}.arquivos", arquivo)
     }
 
@@ -66,9 +86,17 @@ object Backup {
         }
     }
 
-    fun gerarJson(db: BancoDados): JSONObject {
+    /**
+     * [paraAcompanhamento] = true: sem os cartões ocultos, as compras deles e os relatórios que
+     * incluem ocultos. Falso = backup completo (só para o celular principal).
+     */
+    fun gerarJson(db: BancoDados, paraAcompanhamento: Boolean): JSONObject {
+        val todasTx = db.todas()
+        val todosCartoes = db.cartoes()
+        val (txSaida, cartoesSaida) =
+            if (paraAcompanhamento) filtrarParaAcompanhamento(todasTx, todosCartoes) else todasTx to todosCartoes
         val tx = JSONArray()
-        db.todas().forEach { t ->
+        txSaida.forEach { t ->
             tx.put(JSONObject().apply {
                 put("id", t.id); put("data", t.data.toString()); put("hora", t.hora); put("banco", t.banco)
                 put("cartaoId", t.cartaoId); put("estabelecimento", t.estabelecimento); put("valor", t.valor)
@@ -85,18 +113,20 @@ object Backup {
             })
         }
         val cartoes = JSONArray()
-        db.cartoes().forEach { k ->
+        cartoesSaida.forEach { k ->
             cartoes.put(JSONObject().apply {
                 put("id", k.id); put("nome", k.nome); put("banco", k.banco)
                 put("diaFechamento", k.diaFechamento); put("diaVencimento", k.diaVencimento)
+                put("final", k.final); put("oculto", k.oculto)
             })
         }
         // relatórios gerados no celular que acompanha não voltam para cá
         val relatorios = JSONArray()
-        db.relatorios().filter { !it.remoto }.forEach { r ->
+        db.relatorios().filter { !it.remoto && !(paraAcompanhamento && it.incluiOcultos) }.forEach { r ->
             relatorios.put(JSONObject().apply {
                 put("criadoEm", r.criadoEm); put("inicio", r.inicio.toString()); put("fim", r.fim.toString())
                 put("titulo", r.titulo); put("dados", r.dados); put("analise", r.analise)
+                put("incluiOcultos", r.incluiOcultos)
             })
         }
         return JSONObject().apply {
@@ -145,7 +175,8 @@ object Backup {
         val cartoes = j.getJSONArray("cartoes").let { a ->
             (0 until a.length()).map { i ->
                 val o = a.getJSONObject(i)
-                Cartao(o.getLong("id"), o.getString("nome"), o.getString("banco"), o.getInt("diaFechamento"), o.getInt("diaVencimento"))
+                Cartao(o.getLong("id"), o.getString("nome"), o.getString("banco"), o.getInt("diaFechamento"), o.getInt("diaVencimento"),
+                    o.strOuNull("final"), o.optBoolean("oculto", false))
             }
         }
         val categorias = j.getJSONArray("categorias").let { a -> (0 until a.length()).map { a.getString(it) } }
@@ -156,15 +187,19 @@ object Backup {
                     criadoEm = o.getLong("criadoEm"), inicio = LocalDate.parse(o.getString("inicio")),
                     fim = LocalDate.parse(o.getString("fim")), titulo = o.getString("titulo"),
                     dados = o.getString("dados"), analise = o.strOuNull("analise"),
+                    incluiOcultos = o.optBoolean("incluiOcultos", false),
                 )
             }
         } ?: emptyList()
         val limites = j.optJSONArray("limites")?.let { a ->
             (0 until a.length()).map { i -> a.getJSONObject(i).let { Limite(it.getString("categoria"), it.getDouble("valor"), it.optInt("avisoPct", 80)) } }
         }
-        BancoDados.get(ctx).substituirTudo(txs, regras, cartoes, categorias, relatorios, limites, espelho)
+        // No celular que acompanha, nunca guarda cartões ocultos (proteção extra caso o arquivo lido seja o backup completo)
+        val (txFinal, cartoesFinal) = if (espelho) filtrarParaAcompanhamento(txs, cartoes) else txs to cartoes
+        val relFinal = if (espelho) relatorios.filterNot { it.incluiOcultos } else relatorios
+        BancoDados.get(ctx).substituirTudo(txFinal, regras, cartoesFinal, categorias, relFinal, limites, espelho)
         com.controlecartoes.app.alertas.Limites.verificar(ctx)
         if (espelho) Configuracoes(ctx).dadosGeradosEm = j.optLong("geradoEm")
-        return txs.size
+        return txFinal.size
     }
 }

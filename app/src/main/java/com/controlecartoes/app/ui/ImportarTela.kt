@@ -15,13 +15,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -122,18 +120,18 @@ fun ImportarTela(modifier: Modifier, compartilhados: List<Uri>, onConsumirCompar
 
     if (res == null) {
         LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            item { Text("Importar", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold) }
+            item { Text("Importar", style = MaterialTheme.typography.headlineSmall) }
             if (erro != null) item {
-                Secao("⚠️ Não deu certo") { Text(erro!!) }
+                Aviso(Icones.Alerta, VERMELHO) { Text(erro!!) }
             }
             item {
                 Secao("Fatura do cartão") {
                     Text("O jeito mais completo: a fatura em PDF traz todas as compras com o nome inteiro do estabelecimento.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Button(onClick = { abrirPdf.launch(arrayOf("application/pdf")) }, Modifier.fillMaxWidth()) { Text("📄 Escolher fatura em PDF") }
-                    OutlinedButton(onClick = { abrirPrints.launch(arrayOf("image/*")) }, Modifier.fillMaxWidth()) { Text("📷 Escolher prints (pode marcar vários)") }
-                    OutlinedButton(onClick = { abrirCsv.launch(arrayOf("text/*", "text/csv", "text/comma-separated-values", "application/octet-stream")) }, Modifier.fillMaxWidth()) {
-                        Text("📊 Extrato ou fatura em CSV")
+                    Botao(onClick = { abrirPdf.launch(arrayOf("application/pdf")) }, Modifier.fillMaxWidth()) { ConteudoBotao(Icones.Documento, "Escolher fatura em PDF") }
+                    BotaoContorno(onClick = { abrirPrints.launch(arrayOf("image/*")) }, Modifier.fillMaxWidth()) { ConteudoBotao(Icones.Camera, "Escolher prints (pode marcar vários)") }
+                    BotaoContorno(onClick = { abrirCsv.launch(arrayOf("text/*", "text/csv", "text/comma-separated-values", "application/octet-stream")) }, Modifier.fillMaxWidth()) {
+                        ConteudoBotao(Icones.Tabela, "Extrato ou fatura em CSV")
                     }
                 }
             }
@@ -145,9 +143,9 @@ fun ImportarTela(modifier: Modifier, compartilhados: List<Uri>, onConsumirCompar
             }
             item {
                 Secao("Outros") {
-                    OutlinedButton(onClick = { manual = true }, Modifier.fillMaxWidth()) { Text("✍️ Lançamento manual") }
-                    OutlinedButton(onClick = { abrirCsv.launch(arrayOf("text/*", "text/csv", "text/comma-separated-values", "application/octet-stream")) }, Modifier.fillMaxWidth()) {
-                        Text("📗 Trazer dados da planilha antiga (CSV)")
+                    BotaoContorno(onClick = { manual = true }, Modifier.fillMaxWidth()) { ConteudoBotao(Icones.Editar, "Lançamento manual") }
+                    BotaoContorno(onClick = { abrirCsv.launch(arrayOf("text/*", "text/csv", "text/comma-separated-values", "application/octet-stream")) }, Modifier.fillMaxWidth()) {
+                        ConteudoBotao(Icones.Tabela, "Trazer dados da planilha antiga (CSV)")
                     }
                     Text("Na planilha do Google: abra a aba Transações → Arquivo → Fazer download → Valores separados por vírgula (.csv). Depois escolha o arquivo aqui. As categorias que você já usava viram memória do app.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -167,7 +165,7 @@ fun ImportarTela(modifier: Modifier, compartilhados: List<Uri>, onConsumirCompar
         item {
             Secao("${if (res.documento == "extrato") "Extrato" else "Fatura"} · ${res.banco}") {
                 res.vencimento?.let { Text("Vencimento: ${dataCurta(it)}") }
-                res.aviso?.let { Text("⚠️ $it", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall) }
+                res.aviso?.let { Aviso(Icones.Alerta, LARANJA) { Text(it, style = MaterialTheme.typography.bodySmall) } }
                 if (temCartao) {
                     if (cartoes.size > 1) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -179,9 +177,9 @@ fun ImportarTela(modifier: Modifier, compartilhados: List<Uri>, onConsumirCompar
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Lançar na fatura de:", Modifier.weight(1f))
-                        TextButton(onClick = { fatura = fatura?.minusMonths(1) }) { Text("‹") }
+                        BotaoIcone(Icones.Voltar, "Fatura anterior", { fatura = fatura?.minusMonths(1) })
                         Text(fatura?.let { nomeMes(it) } ?: "-", fontWeight = FontWeight.SemiBold)
-                        TextButton(onClick = { fatura = fatura?.plusMonths(1) }) { Text("›") }
+                        BotaoIcone(Icones.Avancar, "Próxima fatura", { fatura = fatura?.plusMonths(1) })
                     }
                 }
                 val novas = res.itens.count { it.situacao == Situacao.NOVA }
@@ -221,15 +219,15 @@ fun ImportarTela(modifier: Modifier, compartilhados: List<Uri>, onConsumirCompar
                             Situacao.NOVA -> {}
                         }
                     }
-                    Text((if (item.valor < 0) "+ " else "") + moeda(abs(item.valor)), fontWeight = FontWeight.Bold,
+                    Text((if (item.valor < 0) "+ " else "") + moeda(abs(item.valor)), fontWeight = FontWeight.SemiBold,
                         color = if (item.valor < 0) VERDE else MaterialTheme.colorScheme.onSurface)
                 }
             }
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
-                OutlinedButton(onClick = { resultado = null }, Modifier.weight(1f)) { Text("Cancelar") }
-                Button(onClick = {
+                BotaoContorno(onClick = { resultado = null }, Modifier.weight(1f)) { Text("Cancelar") }
+                Botao(onClick = {
                     val r = res; val k = cartaoId; val f = fatura; val mudadas = alteradas
                     escopo.launch {
                         val n = withContext(Dispatchers.IO) {

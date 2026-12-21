@@ -15,7 +15,7 @@ object Prompts {
 
     fun notificacao(app: String, titulo: String, texto: String, categorias: List<String>, exemplos: String) = """
 Você recebe uma notificação do app de banco "$app" no Brasil. Responda SOMENTE um objeto JSON:
-{"transacao": true|false, "valor": número positivo, "entrada": true|false, "tipo": "cartao"|"pix"|"conta", "estabelecimento": "texto", "parcelas": número ou null, "categoria": "texto"}
+{"transacao": true|false, "valor": número positivo, "entrada": true|false, "tipo": "cartao"|"pix"|"conta", "estabelecimento": "texto", "parcelas": número ou null, "categoria": "texto", "final_cartao": "1234" ou null}
 
 Regras:
 - "transacao" = false se NÃO for uma movimentação concluída: propaganda, oferta, fatura fechada/disponível, lembrete de vencimento, código de segurança, compra negada/recusada/cancelada, limite, login.
@@ -24,6 +24,7 @@ Regras:
 - "tipo": "cartao" para compra no cartão de crédito; "pix" para Pix; "conta" para débito, boleto, transferência ou outras movimentações da conta.
 - "valor": o valor total em reais, sempre positivo, com ponto decimal (ex.: 1234.56).
 - "parcelas": quantidade de parcelas se a compra for parcelada (ex.: "em 3x"), senão null.
+- "final_cartao": os 4 últimos dígitos do cartão se o texto mencionar (ex.: "final 1234", "cartão final 1234", "•••• 1234"), como texto com 4 dígitos; senão null.
 - "categoria": para entradas use "Receita".
 ${blocoCategorias(categorias, exemplos)}
 Título: $titulo

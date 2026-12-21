@@ -36,6 +36,10 @@ data class Cartao(
     /** 0 = não configurado (usa o mês da compra). */
     val diaFechamento: Int,
     val diaVencimento: Int,
+    /** Últimos 4 dígitos (opcional), usado para reconhecer o cartão nas notificações. */
+    val final: String? = null,
+    /** true = não aparece para quem só acompanha. */
+    val oculto: Boolean = false,
 )
 
 data class RegraEstabelecimento(
@@ -64,14 +68,6 @@ object Fontes {
     const val CSV = "csv"
     const val MANUAL = "manual"
     const val PLANILHA = "planilha"
-    fun icone(f: String) = when (f) {
-        NOTIFICACAO -> "🔔"
-        PDF -> "📄"
-        PRINT -> "📷"
-        CSV -> "📊"
-        PLANILHA -> "📗"
-        else -> "✍️"
-    }
     fun rotulo(f: String) = when (f) {
         NOTIFICACAO -> "Notificação"
         PDF -> "Fatura PDF"
@@ -99,7 +95,19 @@ data class Relatorio(
     val analise: String?,
     /** true = veio do celular principal (modo Acompanhamento). */
     val remoto: Boolean = false,
+    /** true = os números incluem cartões ocultos (não vai para quem acompanha). */
+    val incluiOcultos: Boolean = false,
 )
+
+/**
+ * Tira o que um cartão oculto tem: o cartão e as compras dele (tipo cartão com cartaoId oculto).
+ * Pix e conta continuam. Usado no arquivo compartilhado e nos relatórios "sem ocultos".
+ */
+fun filtrarParaAcompanhamento(tx: List<Transacao>, cartoes: List<Cartao>): Pair<List<Transacao>, List<Cartao>> {
+    val ocultos = cartoes.filter { it.oculto }.map { it.id }.toSet()
+    val txVisiveis = tx.filterNot { it.tipo == Tipos.CARTAO && it.cartaoId != null && it.cartaoId in ocultos }
+    return txVisiveis to cartoes.filterNot { it.oculto }
+}
 
 /** Limite mensal de gastos de uma categoria. Avisa ao chegar em [avisoPct]% e ao passar de 100%. */
 data class Limite(val categoria: String, val valor: Double, val avisoPct: Int = 80)

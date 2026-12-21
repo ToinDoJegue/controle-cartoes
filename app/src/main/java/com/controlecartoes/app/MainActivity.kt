@@ -11,9 +11,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
@@ -25,6 +29,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
 import androidx.core.content.IntentCompat
 import com.controlecartoes.app.atualizacao.Atualizador
 import com.controlecartoes.app.backup.Backup
@@ -35,10 +41,11 @@ import com.controlecartoes.app.tarefas.Agendador
 import com.controlecartoes.app.ui.AjustesTela
 import com.controlecartoes.app.ui.EscolherModoTela
 import com.controlecartoes.app.ui.ExtratoTela
+import com.controlecartoes.app.ui.Icones
 import com.controlecartoes.app.ui.ImportarTela
 import com.controlecartoes.app.ui.Navegacao
 import com.controlecartoes.app.ui.RelatorioTela
-import com.controlecartoes.app.ui.RevisarTela
+import com.controlecartoes.app.ui.CartoesTela
 import com.controlecartoes.app.ui.TemaApp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -50,9 +57,9 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_ATUALIZAR = "abrir_atualizacao"
     }
 
-    enum class Aba(val icone: String, val rotulo: String) {
-        EXTRATO("📋", "Extrato"), REVISAR("✅", "Revisar"), IMPORTAR("📥", "Importar"),
-        RELATORIO("📊", "Relatório"), AJUSTES("⚙️", "Ajustes"),
+    enum class Aba(val icone: ImageVector, val rotulo: String) {
+        EXTRATO(Icones.Extrato, "Extrato"), CARTOES(Icones.Cartao, "Cartões"), IMPORTAR(Icones.Importar, "Importar"),
+        RELATORIO(Icones.Relatorio, "Relatórios"), AJUSTES(Icones.Ajustes, "Ajustes"),
     }
 
     private var aba by mutableStateOf(Aba.EXTRATO)
@@ -87,7 +94,7 @@ class MainActivity : ComponentActivity() {
                     return@TemaApp
                 }
                 val acompanhamento = m == Configuracoes.MODO_ACOMPANHAMENTO
-                val abas = if (acompanhamento) listOf(Aba.EXTRATO, Aba.RELATORIO, Aba.AJUSTES) else Aba.entries
+                val abas = if (acompanhamento) listOf(Aba.EXTRATO, Aba.CARTOES, Aba.RELATORIO, Aba.AJUSTES) else Aba.entries
                 if (aba !in abas) aba = Aba.EXTRATO
 
                 val mud by Eventos.mudancas.collectAsState()
@@ -98,20 +105,24 @@ class MainActivity : ComponentActivity() {
                 }
                 Scaffold(
                     bottomBar = {
-                        NavigationBar {
-                            abas.forEach { a ->
-                                NavigationBarItem(aba == a, { aba = a }, icon = {
-                                    if (a == Aba.REVISAR && qtdRevisar > 0) BadgedBox(badge = { Badge { Text("$qtdRevisar") } }) { Text(a.icone) }
-                                    else Text(a.icone)
-                                }, label = { Text(a.rotulo) })
+                        Column {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
+                                abas.forEach { a ->
+                                    NavigationBarItem(aba == a, { aba = a }, icon = {
+                                        if (a == Aba.EXTRATO && !acompanhamento && qtdRevisar > 0) {
+                                            BadgedBox(badge = { Badge(containerColor = MaterialTheme.colorScheme.primary) { Text("$qtdRevisar") } }) { Icon(a.icone, null) }
+                                        } else Icon(a.icone, null)
+                                    }, label = { Text(a.rotulo, style = MaterialTheme.typography.labelSmall) })
+                                }
                             }
                         }
                     }
                 ) { pad ->
                     val mod = Modifier.padding(pad)
                     when (aba) {
-                        Aba.EXTRATO -> ExtratoTela(mod, irParaAjustes = { aba = Aba.AJUSTES }, somenteLeitura = acompanhamento)
-                        Aba.REVISAR -> RevisarTela(mod)
+                        Aba.EXTRATO -> ExtratoTela(mod, irParaAjustes = { aba = Aba.AJUSTES }, irParaCartoes = { aba = Aba.CARTOES }, somenteLeitura = acompanhamento)
+                        Aba.CARTOES -> CartoesTela(mod, somenteLeitura = acompanhamento)
                         Aba.IMPORTAR -> ImportarTela(mod, compartilhados, onConsumirCompartilhados = { compartilhados = emptyList() })
                         Aba.RELATORIO -> RelatorioTela(mod)
                         Aba.AJUSTES -> AjustesTela(mod, tema, onTema = { tema = it; config.tema = it }, modo = m, onTrocarModo = { trocarModo(it) })
@@ -163,7 +174,7 @@ class MainActivity : ComponentActivity() {
         if (dados != null) {
             if (config.modo == null) trocarModo(Configuracoes.MODO_ACOMPANHAMENTO)
             if (!config.acompanhamento) {
-                Toast.makeText(this, "Este é o celular principal. Para restaurar um backup, use Ajustes → Backup.", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "Este é o celular principal. Para restaurar um backup, use Ajustes, seção Backup.", Toast.LENGTH_LONG).show()
                 aba = Aba.AJUSTES
                 return
             }

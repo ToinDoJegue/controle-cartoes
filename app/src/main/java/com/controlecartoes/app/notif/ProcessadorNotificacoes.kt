@@ -60,7 +60,7 @@ object ProcessadorNotificacoes {
         if (parcelas != null && tipo == Tipos.CARTAO) valor = round(valor / parcelas * 100) / 100
 
         val cat = Memoria.categorizar(db, estab, r.optString("categoria"), entrada)
-        val cartao = if (tipo == Tipos.CARTAO) db.cartaoDoBanco(app) else null
+        val cartao = if (tipo == Tipos.CARTAO) db.cartaoPara(app, r.optString("final_cartao").takeIf { it != "null" }) else null
         db.inserir(
             Transacao(
                 data = data,

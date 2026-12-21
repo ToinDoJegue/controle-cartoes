@@ -21,7 +21,7 @@ data class NotificacaoPendente(
 )
 
 class BancoDados private constructor(private val contexto: Context) :
-    SQLiteOpenHelper(contexto, "controle_cartoes.db", null, 3) {
+    SQLiteOpenHelper(contexto, "controle_cartoes.db", null, 4) {
 
     companion object {
         @Volatile private var instancia: BancoDados? = null
@@ -53,7 +53,8 @@ class BancoDados private constructor(private val contexto: Context) :
         db.execSQL(
             """CREATE TABLE cartoes (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, nome TEXT NOT NULL, banco TEXT NOT NULL,
-                dia_fechamento INTEGER NOT NULL, dia_vencimento INTEGER NOT NULL)"""
+                dia_fechamento INTEGER NOT NULL, dia_vencimento INTEGER NOT NULL,
+                final TEXT, oculto INTEGER NOT NULL DEFAULT 0)"""
         )
         db.execSQL("CREATE TABLE categorias (nome TEXT PRIMARY KEY)")
         db.execSQL(
@@ -99,13 +100,19 @@ class BancoDados private constructor(private val contexto: Context) :
             """CREATE TABLE IF NOT EXISTS relatorios (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, criado_em INTEGER NOT NULL,
                 inicio TEXT NOT NULL, fim TEXT NOT NULL, titulo TEXT NOT NULL,
-                dados TEXT NOT NULL, analise TEXT, remoto INTEGER NOT NULL DEFAULT 0)"""
+                dados TEXT NOT NULL, analise TEXT, remoto INTEGER NOT NULL DEFAULT 0,
+                inclui_ocultos INTEGER NOT NULL DEFAULT 0)"""
         )
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) criarRelatorios(db)
         if (oldVersion < 3) criarLimites(db)
+        if (oldVersion < 4) {
+            db.execSQL("ALTER TABLE cartoes ADD COLUMN final TEXT")
+            db.execSQL("ALTER TABLE cartoes ADD COLUMN oculto INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE relatorios ADD COLUMN inclui_ocultos INTEGER NOT NULL DEFAULT 0")
+        }
     }
 
     /** Avisa as telas e, no celular principal, agenda o backup para daqui a pouco. */
@@ -121,6 +128,7 @@ class BancoDados private constructor(private val contexto: Context) :
         id = long("id")!!, criadoEm = long("criado_em")!!,
         inicio = LocalDate.parse(str("inicio")), fim = LocalDate.parse(str("fim")),
         titulo = str("titulo")!!, dados = str("dados")!!, analise = str("analise"), remoto = int("remoto") == 1,
+        incluiOcultos = int("inclui_ocultos") == 1,
     )
 
     fun relatorios(): List<Relatorio> =
@@ -132,6 +140,7 @@ class BancoDados private constructor(private val contexto: Context) :
         val v = ContentValues().apply {
             put("criado_em", r.criadoEm); put("inicio", r.inicio.toString()); put("fim", r.fim.toString())
             put("titulo", r.titulo); put("dados", r.dados); put("analise", r.analise); put("remoto", if (r.remoto) 1 else 0)
+            put("inclui_ocultos", if (r.incluiOcultos) 1 else 0)
         }
         val id = if (r.id == 0L) writableDatabase.insert("relatorios", null, v)
         else { writableDatabase.update("relatorios", v, "id = ?", arrayOf(r.id.toString())); r.id }
@@ -263,7 +272,8 @@ class BancoDados private constructor(private val contexto: Context) :
         readableDatabase.query("cartoes", null, null, null, null, null, "id").use { c ->
             buildList {
                 while (c.moveToNext()) add(
-                    Cartao(c.long("id")!!, c.str("nome")!!, c.str("banco")!!, c.int("dia_fechamento")!!, c.int("dia_vencimento")!!)
+                    Cartao(c.long("id")!!, c.str("nome")!!, c.str("banco")!!, c.int("dia_fechamento")!!, c.int("dia_vencimento")!!,
+                        c.str("final"), c.int("oculto") == 1)
                 )
             }
         }
@@ -272,6 +282,7 @@ class BancoDados private constructor(private val contexto: Context) :
         val v = ContentValues().apply {
             put("nome", k.nome); put("banco", k.banco)
             put("dia_fechamento", k.diaFechamento); put("dia_vencimento", k.diaVencimento)
+            put("final", k.final?.ifBlank { null }); put("oculto", if (k.oculto) 1 else 0)
         }
         val id = if (k.id == 0L) writableDatabase.insert("cartoes", null, v)
         else { writableDatabase.update("cartoes", v, "id = ?", arrayOf(k.id.toString())); k.id }
@@ -282,6 +293,13 @@ class BancoDados private constructor(private val contexto: Context) :
     fun excluirCartao(id: Long) {
         writableDatabase.delete("cartoes", "id = ?", arrayOf(id.toString()))
         mudou()
+    }
+
+    /** Cartão pelos 4 últimos dígitos citados na notificação, se houver; senão o mais provável do banco. */
+    fun cartaoPara(banco: String, finalCartao: String?): Cartao? {
+        val f = finalCartao?.filter(Char::isDigit)?.takeLast(4)?.takeIf { it.length == 4 }
+        if (f != null) cartoes().firstOrNull { it.final == f }?.let { return it }
+        return cartaoDoBanco(banco)
     }
 
     /** Cartão mais provável para um banco (pelo nome), ou o primeiro. */
@@ -405,12 +423,14 @@ class BancoDados private constructor(private val contexto: Context) :
                 db.insert("relatorios", null, ContentValues().apply {
                     put("criado_em", r.criadoEm); put("inicio", r.inicio.toString()); put("fim", r.fim.toString())
                     put("titulo", r.titulo); put("dados", r.dados); put("analise", r.analise); put("remoto", if (espelho) 1 else 0)
+                    put("inclui_ocultos", if (r.incluiOcultos) 1 else 0)
                 })
             }
             cartoes.forEach { k ->
                 db.insert("cartoes", null, ContentValues().apply {
                     put("id", k.id); put("nome", k.nome); put("banco", k.banco)
                     put("dia_fechamento", k.diaFechamento); put("dia_vencimento", k.diaVencimento)
+                    put("final", k.final?.ifBlank { null }); put("oculto", if (k.oculto) 1 else 0)
                 })
             }
             categorias.forEach { db.insert("categorias", null, ContentValues().apply { put("nome", it) }) }

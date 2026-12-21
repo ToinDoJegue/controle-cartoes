@@ -29,12 +29,12 @@ fun nomeMes(ym: YearMonth): String =
     ym.month.getDisplayName(TextStyle.FULL, BR).replaceFirstChar { it.uppercase() } + " " + ym.year
 
 val CORES_CATEGORIAS = listOf(
-    Color(0xFFFF7A00), Color(0xFF2979FF), Color(0xFF8A05BE), Color(0xFF00A86B), Color(0xFFE53935),
-    Color(0xFF00B8D4), Color(0xFFFFB300), Color(0xFF6D4C41), Color(0xFFD81B60), Color(0xFF5E35B1),
-    Color(0xFF43A047), Color(0xFF546E7A),
+    Color(0xFFB45F2A), Color(0xFF3F6FA8), Color(0xFF7B5EA7), Color(0xFF3F8F6A), Color(0xFFB0473F),
+    Color(0xFF3A8A9E), Color(0xFFA8832A), Color(0xFF7A6A5E), Color(0xFFAE5079), Color(0xFF5B64B0),
+    Color(0xFF6B8E3A), Color(0xFF5F7080),
 )
 
 fun corCategoria(nome: String): Color = CORES_CATEGORIAS[(nome.hashCode() and 0x7fffffff) % CORES_CATEGORIAS.size]
 
-val VERDE = Color(0xFF16A34A)
-val VERMELHO = Color(0xFFDC2626)
+val VERDE = Color(0xFF2E8B63)
+val VERMELHO = Color(0xFFC2410C)

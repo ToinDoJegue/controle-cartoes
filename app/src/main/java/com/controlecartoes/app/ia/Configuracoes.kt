@@ -76,6 +76,15 @@ class Configuracoes(ctx: Context) {
         get() = prefs.getString("uri_backup", null)
         set(v) = prefs.edit().putString("uri_backup", v).apply()
 
+    /** Arquivo separado, sem os cartões ocultos, para compartilhar com quem acompanha. */
+    var uriCompartilhado: String?
+        get() = prefs.getString("uri_compartilhado", null)
+        set(v) = prefs.edit().putString("uri_compartilhado", v).apply()
+
+    var erroCompartilhado: String?
+        get() = prefs.getString("erro_compartilhado", null)
+        set(v) = prefs.edit().putString("erro_compartilhado", v).apply()
+
     var ultimoBackup: Long
         get() = prefs.getLong("ultimo_backup", 0)
         set(v) = prefs.edit().putLong("ultimo_backup", v).apply()

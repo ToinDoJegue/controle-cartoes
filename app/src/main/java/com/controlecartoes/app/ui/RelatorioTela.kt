@@ -22,13 +22,11 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -80,8 +78,12 @@ fun RelatorioTela(modifier: Modifier) {
     var iniTxt by rememberSaveable { mutableStateOf(YearMonth.now().minusMonths(5).toString()) }
     var fimTxt by rememberSaveable { mutableStateOf(YearMonth.now().toString()) }
     val temChave = remember(mud) { config.chaveGemini.isNotBlank() }
+    var temOculto by remember { mutableStateOf(false) }
+    var incluirOcultos by rememberSaveable { mutableStateOf(false) }
 
-    LaunchedEffect(mud) { lista = withContext(Dispatchers.IO) { db.relatorios() } }
+    LaunchedEffect(mud) {
+        withContext(Dispatchers.IO) { lista = db.relatorios(); temOculto = db.cartoes().any { it.oculto } }
+    }
 
     val hoje = YearMonth.now()
     val (ini, fim) = when (opcao) {
@@ -103,7 +105,7 @@ fun RelatorioTela(modifier: Modifier) {
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Relatórios", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text("Relatórios", style = MaterialTheme.typography.headlineSmall)
                 Text("A IA analisa onde vocês mais gastam, as épocas de maior gasto e os padrões de consumo.",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -120,6 +122,19 @@ fun RelatorioTela(modifier: Modifier) {
                     SeletorMes("Até", YearMonth.parse(fimTxt)) { fimTxt = it.toString() }
                 }
                 Text("Período: ${Relatorios.titulo(ini, fim)}", style = MaterialTheme.typography.bodySmall)
+                if (!config.acompanhamento && temOculto) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Incluir cartões ocultos")
+                            Text(
+                                if (incluirOcultos) "Este relatório não aparece para quem acompanha."
+                                else "Os cartões ocultos ficam de fora dos números.",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        androidx.compose.material3.Switch(incluirOcultos, { incluirOcultos = it })
+                    }
+                }
                 if (!temChave) {
                     Text(
                         if (config.acompanhamento) "Para gerar relatórios neste celular, cadastre uma chave do Gemini em Ajustes. Os relatórios feitos no celular principal aparecem abaixo."
@@ -133,19 +148,19 @@ fun RelatorioTela(modifier: Modifier) {
                         Text("Analisando os gastos… (pode levar até 1 minuto)")
                     }
                 } else {
-                    Button(enabled = temChave, onClick = {
+                    Botao(enabled = temChave, onClick = {
                         gerando = true
                         escopo.launch {
-                            val (novo, erro) = withContext(Dispatchers.IO) { Relatorios.gerar(ctx, ini, fim) }
+                            val (novo, erro) = withContext(Dispatchers.IO) { Relatorios.gerar(ctx, ini, fim, incluirOcultos && !config.acompanhamento) }
                             gerando = false
                             if (erro != null) Toast.makeText(ctx, erro, Toast.LENGTH_LONG).show()
                             aberto = novo
                         }
-                    }, modifier = Modifier.fillMaxWidth()) { Text("✨ Gerar relatório com IA") }
+                    }, modifier = Modifier.fillMaxWidth()) { ConteudoBotao(Icones.Ia, "Gerar relatório") }
                 }
             }
         }
-        if (lista.isNotEmpty()) item { Text("Relatórios salvos", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
+        if (lista.isNotEmpty()) item { Text("Relatórios salvos", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold) }
         items(lista, key = { it.id }) { rel ->
             val total = remember(rel.dados) { runCatching { Relatorios.lerDados(rel.dados).totalGastos }.getOrNull() }
             Secao(null, Modifier.clickable { aberto = rel }) {
@@ -155,9 +170,11 @@ fun RelatorioTela(modifier: Modifier) {
                         Text("Gerado em ${SimpleDateFormat("dd/MM/yyyy HH:mm", BR).format(Date(rel.criadoEm))}" +
                             (if (rel.remoto) " · celular principal" else ""),
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (rel.incluiOcultos) Text("Não aparece para quem acompanha", style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
                         if (rel.analise == null) Text("sem análise da IA", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                     }
-                    total?.let { Text(moeda(it), fontWeight = FontWeight.Bold) }
+                    total?.let { Text(moeda(it), fontWeight = FontWeight.SemiBold) }
                 }
             }
         }
@@ -168,9 +185,9 @@ fun RelatorioTela(modifier: Modifier) {
 private fun SeletorMes(rotulo: String, valor: YearMonth, onMudar: (YearMonth) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(rotulo, Modifier.weight(1f))
-        TextButton(onClick = { onMudar(valor.minusMonths(1)) }) { Text("‹") }
+        BotaoIcone(Icones.Voltar, "Mês anterior", { onMudar(valor.minusMonths(1)) })
         Text(nomeMes(valor), fontWeight = FontWeight.SemiBold)
-        TextButton(onClick = { onMudar(valor.plusMonths(1)) }) { Text("›") }
+        BotaoIcone(Icones.Avancar, "Próximo mês", { onMudar(valor.plusMonths(1)) })
     }
 }
 
@@ -187,9 +204,11 @@ private fun DetalheRelatorio(modifier: Modifier, r: Relatorio, temChave: Boolean
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onVoltar) { Text("‹ Voltar") }
-                Text(r.titulo, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                BotaoIcone(Icones.Voltar, "Voltar", onVoltar)
+                Text(r.titulo, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             }
+            if (r.incluiOcultos) Text("Inclui cartões ocultos. Não aparece para quem acompanha.", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (d == null) {
             item { Text("Não foi possível abrir este relatório.") }
@@ -201,16 +220,16 @@ private fun DetalheRelatorio(modifier: Modifier, r: Relatorio, temChave: Boolean
         // texto da IA
         item {
             if (a != null) {
-                Secao("✨ Resumo") { Text(a.resumo) }
+                Secao("Resumo") { Text(a.resumo) }
             } else {
-                Secao("✨ Análise da IA") {
+                Secao("Análise") {
                     Text("Este relatório ainda não tem a análise da IA.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
         if (a != null) {
-            listOf("💸 Onde vocês mais gastam" to a.ondeMaisGasta, "📅 Épocas de maior gasto" to a.epocas,
-                "🔎 Padrões encontrados" to a.padroes, "⚠️ Pontos de atenção" to a.alertas, "💡 Sugestões" to a.sugestoes)
+            listOf("Onde mais gastam" to a.ondeMaisGasta, "Épocas de maior gasto" to a.epocas,
+                "Padrões encontrados" to a.padroes, "Pontos de atenção" to a.alertas, "Sugestões" to a.sugestoes)
                 .filter { it.second.isNotEmpty() }
                 .forEach { (titulo, topicos) -> item { SecaoTopicos(titulo, topicos) } }
         }
@@ -250,7 +269,7 @@ private fun DetalheRelatorio(modifier: Modifier, r: Relatorio, temChave: Boolean
                         Text("${moeda(it.valorMedio)}/mês", fontWeight = FontWeight.SemiBold)
                     }
                 }
-                Text("Total: ${moeda(d.recorrentes.sumOf { it.valorMedio })} por mês", fontWeight = FontWeight.Bold)
+                Text("Total: ${moeda(d.recorrentes.sumOf { it.valorMedio })} por mês", fontWeight = FontWeight.SemiBold)
             }
         }
         if (d.maioresCompras.isNotEmpty()) item {
@@ -266,13 +285,13 @@ private fun DetalheRelatorio(modifier: Modifier, r: Relatorio, temChave: Boolean
 
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = {
+                Botao(onClick = {
                     val texto = Relatorios.comoTexto(r, ::moeda)
                     ctx.startActivity(Intent.createChooser(
                         Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, texto), "Compartilhar relatório"))
-                }, Modifier.fillMaxWidth()) { Text("📤 Compartilhar (WhatsApp, e-mail…)") }
+                }, Modifier.fillMaxWidth()) { ConteudoBotao(Icones.Compartilhar, "Compartilhar") }
                 if (temChave) {
-                    OutlinedButton(enabled = !refazendo, onClick = {
+                    BotaoContorno(enabled = !refazendo, onClick = {
                         refazendo = true
                         escopo.launch {
                             try {
@@ -282,10 +301,12 @@ private fun DetalheRelatorio(modifier: Modifier, r: Relatorio, temChave: Boolean
                             }
                             refazendo = false
                         }
-                    }, modifier = Modifier.fillMaxWidth()) { Text(if (refazendo) "A IA está analisando…" else if (a == null) "✨ Gerar análise da IA" else "🔄 Refazer análise da IA") }
+                    }, modifier = Modifier.fillMaxWidth()) {
+                        ConteudoBotao(if (a == null) Icones.Ia else Icones.Atualizar, if (refazendo) "Analisando…" else if (a == null) "Gerar análise" else "Refazer análise")
+                    }
                 }
                 if (!r.remoto) {
-                    TextButton(onClick = { confirmarExcluir = true }) { Text("🗑️ Excluir relatório", color = VERMELHO) }
+                    AcaoTexto(Icones.Excluir, "Excluir relatório", { confirmarExcluir = true }, cor = VERMELHO)
                 }
             }
         }
@@ -329,7 +350,7 @@ private fun Numeros(d: AnaliseDados) {
 private fun Indicador(rotulo: String, valor: String, cor: Color, modifier: Modifier) {
     Column(modifier.padding(vertical = 4.dp)) {
         Text(rotulo, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(valor, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = cor)
+        Text(valor, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = cor)
     }
 }
 
@@ -359,14 +380,14 @@ private fun GraficoMeses(meses: List<ValorRotulo>) {
                     Text(moeda(m.valor).replace("R$ ", "").substringBefore(","), fontSize = 10.sp, maxLines = 1)
                 }
                 Box(
-                    Modifier.fillMaxWidth(0.75f).fillMaxHeight(frac.coerceIn(0.02f, 1f) * 0.78f)
-                        .background(if (pico) VERMELHO else MaterialTheme.colorScheme.primary, RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
+                    Modifier.fillMaxWidth(0.5f).fillMaxHeight(frac.coerceIn(0.02f, 1f) * 0.78f)
+                        .background(if (pico) VERMELHO else MaterialTheme.colorScheme.primary, RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp))
                 )
                 Text(m.rotulo, fontSize = 10.sp, maxLines = 1, textAlign = TextAlign.Center)
             }
         }
     }
-    Text("Média: ${moeda(media)} por mês · em vermelho o mês de maior gasto", style = MaterialTheme.typography.labelSmall,
+    Text("Média: ${moeda(media)} por mês · em destaque o mês de maior gasto", style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
@@ -374,17 +395,14 @@ private fun GraficoMeses(meses: List<ValorRotulo>) {
 private fun Barras(lista: List<ValorRotulo>, total: Double, porCategoria: Boolean = false, mostrarQtd: Boolean = false) {
     val max = lista.maxOfOrNull { it.valor }?.takeIf { it > 0 } ?: 1.0
     lista.forEach { v ->
-        Column(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+        Column(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Row {
                 Text(v.rotulo, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val pct = if (total > 0) " · ${(v.valor / total * 100).toInt()}%" else ""
                 val qtd = if (mostrarQtd && v.qtd > 0) " · ${v.qtd}x" else ""
                 Text("${moeda(v.valor)}$pct$qtd", style = MaterialTheme.typography.bodySmall)
             }
-            Box(Modifier.fillMaxWidth().height(7.dp).background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(4.dp))) {
-                Box(Modifier.fillMaxWidth((v.valor / max).toFloat().coerceIn(0.01f, 1f)).fillMaxHeight()
-                    .background(if (porCategoria) corCategoria(v.rotulo) else MaterialTheme.colorScheme.primary, RoundedCornerShape(4.dp)))
-            }
+            BarraProgresso((v.valor / max).toFloat(), if (porCategoria) corCategoria(v.rotulo) else MaterialTheme.colorScheme.primary)
         }
     }
 }

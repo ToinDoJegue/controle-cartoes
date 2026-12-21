@@ -5,7 +5,12 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,9 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -49,18 +52,21 @@ fun EscolherModoTela(onEscolher: (String) -> Unit) {
         verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("💳", style = MaterialTheme.typography.displayMedium)
-        Text("Controle de Cartões", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Box(
+            Modifier.size(64.dp).background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(18.dp)),
+            contentAlignment = Alignment.Center,
+        ) { Icon(Icones.Cartao, null, Modifier.size(30.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer) }
+        Text("Controle de Cartões", style = MaterialTheme.typography.headlineSmall)
         Text("Como este celular vai usar o app?", textAlign = TextAlign.Center)
-        Secao("📥 Celular principal") {
+        Secao("Celular principal") {
             Text("Lê as notificações do banco, importa as faturas e organiza tudo. Use no celular de quem tem o cartão.",
                 style = MaterialTheme.typography.bodyMedium)
-            Button(onClick = { onEscolher(Configuracoes.MODO_PRINCIPAL) }, Modifier.fillMaxWidth()) { Text("Este é o celular principal") }
+            Botao(onClick = { onEscolher(Configuracoes.MODO_PRINCIPAL) }, Modifier.fillMaxWidth()) { Text("Este é o celular principal") }
         }
-        Secao("👀 Só acompanhar") {
+        Secao("Só acompanhar") {
             Text("Mostra os gastos, as faturas e os relatórios do celular principal, sem poder alterar nada. Ideal para a família acompanhar.",
                 style = MaterialTheme.typography.bodyMedium)
-            OutlinedButton(onClick = { onEscolher(Configuracoes.MODO_ACOMPANHAMENTO) }, Modifier.fillMaxWidth()) { Text("Quero só acompanhar") }
+            BotaoContorno(onClick = { onEscolher(Configuracoes.MODO_ACOMPANHAMENTO) }, Modifier.fillMaxWidth()) { Text("Quero só acompanhar") }
         }
         Text("Dá para trocar depois em Ajustes.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
@@ -96,22 +102,22 @@ fun SecaoOrigemDados() {
         }
     }
 
-    Secao("👀 Dados do celular principal") {
+    Secao("Dados do celular principal") {
         if (uri == null) {
-            Text("Escolha o arquivo de dados que o celular principal compartilhou com você no Google Drive (controle-cartoes-backup.json).",
+            Text("Escolha o arquivo de dados que o celular principal compartilhou com você no Google Drive (controle-cartoes-compartilhado.json).",
                 style = MaterialTheme.typography.bodyMedium)
-            Text("Dica: no app do Google Drive, abra \"Compartilhados comigo\", toque nos ⋮ do arquivo → \"Organizar\" → \"Adicionar atalho\" e coloque em \"Meu Drive\". Assim ele aparece na lista abaixo.",
+            Text("Dica: no app do Google Drive, abra \"Compartilhados comigo\", toque no menu de três pontos do arquivo → \"Organizar\" → \"Adicionar atalho\" e coloque em \"Meu Drive\". Assim ele aparece na lista abaixo.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
             Text(if (geradoEm > 0) "Dados de ${dataHora(geradoEm)}" else "Ainda sem dados")
             erro?.let { Text("Erro na última atualização: $it", color = VERMELHO, style = MaterialTheme.typography.bodySmall) }
             Text("O app atualiza sozinho ao abrir e a cada hora.", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Button(enabled = !sincronizando, onClick = { sincronizar() }, modifier = Modifier.fillMaxWidth()) {
-                Text(if (sincronizando) "Atualizando…" else "🔄 Atualizar agora")
+            Botao(enabled = !sincronizando, onClick = { sincronizar() }, modifier = Modifier.fillMaxWidth()) {
+                ConteudoBotao(Icones.Atualizar, if (sincronizando) "Atualizando…" else "Atualizar agora")
             }
         }
-        OutlinedButton(onClick = { escolher.launch(arrayOf("application/json", "application/octet-stream", "text/plain", "*/*")) }, Modifier.fillMaxWidth()) {
+        BotaoContorno(onClick = { escolher.launch(arrayOf("application/json", "application/octet-stream", "text/plain", "*/*")) }, Modifier.fillMaxWidth()) {
             Text(if (uri == null) "Escolher arquivo no Drive" else "Trocar arquivo")
         }
         Text("Também dá para receber o arquivo pelo WhatsApp: abra o arquivo recebido e escolha \"Controle de Cartões\".",
@@ -121,30 +127,69 @@ fun SecaoOrigemDados() {
 
 /** Ajustes do celular principal → como deixar outra pessoa acompanhar. */
 @Composable
-fun SecaoCompartilharAcompanhamento(temBackup: Boolean) {
+fun SecaoCompartilharAcompanhamento() {
     val ctx = LocalContext.current
+    val config = remember { Configuracoes(ctx) }
     val escopo = rememberCoroutineScope()
-    Secao("👀 Deixar alguém acompanhar") {
+    var atualizar by remember { mutableIntStateOf(0) }
+    val uriCompartilhado = remember(atualizar) { config.uriCompartilhado }
+    val temBackup = remember(atualizar) { config.uriBackup != null }
+    val erro = remember(atualizar) { config.erroCompartilhado }
+
+    val criar = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) {
+            runCatching {
+                ctx.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            }
+            config.uriCompartilhado = uri.toString()
+            escopo.launch {
+                withContext(Dispatchers.IO) { Backup.automaticoCompartilhado(ctx) }
+                Toast.makeText(ctx, config.erroCompartilhado?.let { "Erro: $it" } ?: "Arquivo compartilhado salvo", Toast.LENGTH_LONG).show()
+                atualizar++
+            }
+        }
+    }
+
+    Secao("Deixar alguém acompanhar") {
         Text("Outra pessoa pode instalar o app no celular dela, escolher \"Só acompanhar\" e ver os gastos e relatórios, sem poder alterar nada.",
             style = MaterialTheme.typography.bodyMedium)
-        Text("Automático (recomendado):", fontWeight = FontWeight.SemiBold)
+        if (temBackup && uriCompartilhado == null) {
+            Text("Atenção: você tem um backup completo, mas ainda não escolheu o arquivo compartilhado. Não compartilhe o arquivo de backup: ele contém os cartões ocultos. Crie o arquivo compartilhado abaixo.",
+                style = MaterialTheme.typography.bodySmall, color = VERMELHO, fontWeight = FontWeight.SemiBold)
+        }
         Text(
-            (if (temBackup) "" else "1. Em Backup, abaixo, escolha uma pasta do Google Drive.\n") +
-                "${if (temBackup) 1 else 2}. No app do Google Drive, compartilhe o arquivo controle-cartoes-backup.json com o e-mail dela, como Leitor.\n" +
-                "${if (temBackup) 2 else 3}. No celular dela, escolha esse arquivo no app.\n\n" +
-                "O arquivo é atualizado uns 2 minutos depois de cada compra nova.",
+            "1. Toque em \"" + (if (uriCompartilhado == null) "Escolher onde salvar o arquivo compartilhado" else "Trocar local do arquivo compartilhado") + "\" e escolha uma pasta do Google Drive.\n" +
+                "2. No app do Google Drive, compartilhe ESTE arquivo (controle-cartoes-compartilhado.json) com o e-mail dela, como Leitor.\n" +
+                "3. No celular dela, escolha esse arquivo no app.\n\n" +
+                "O arquivo é atualizado uns 2 minutos depois de cada compra nova e não leva os cartões marcados como ocultos. Não compartilhe o arquivo de backup completo: ele contém os cartões ocultos.",
             style = MaterialTheme.typography.bodySmall,
         )
+        if (uriCompartilhado != null) {
+            Text("Arquivo compartilhado definido", color = VERDE, style = MaterialTheme.typography.bodySmall)
+            erro?.let { Text("Erro ao gravar: $it", color = VERMELHO, style = MaterialTheme.typography.bodySmall) }
+        }
+        Botao(onClick = { criar.launch("controle-cartoes-compartilhado.json") }, Modifier.fillMaxWidth()) {
+            Text(if (uriCompartilhado == null) "Escolher onde salvar o arquivo compartilhado" else "Trocar local do arquivo compartilhado")
+        }
+        if (uriCompartilhado != null) {
+            BotaoContorno(onClick = {
+                escopo.launch {
+                    withContext(Dispatchers.IO) { Backup.automaticoCompartilhado(ctx) }
+                    Toast.makeText(ctx, config.erroCompartilhado?.let { "Erro: $it" } ?: "Arquivo atualizado", Toast.LENGTH_SHORT).show()
+                    atualizar++
+                }
+            }, Modifier.fillMaxWidth()) { Text("Atualizar arquivo agora") }
+        }
         Text("Manual:", fontWeight = FontWeight.SemiBold)
-        OutlinedButton(onClick = {
+        BotaoContorno(onClick = {
             escopo.launch {
                 val uri: Uri = withContext(Dispatchers.IO) { Backup.arquivoParaCompartilhar(ctx) }
                 ctx.startActivity(Intent.createChooser(
                     Intent(Intent.ACTION_SEND).setType("application/json").putExtra(Intent.EXTRA_STREAM, uri)
                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Enviar dados"))
             }
-        }, Modifier.fillMaxWidth()) { Text("📤 Enviar os dados agora (WhatsApp…)") }
-        Text("⚠️ O arquivo tem todas as suas movimentações. Envie só para quem você confia.",
+        }, Modifier.fillMaxWidth()) { Text("Enviar os dados agora (WhatsApp…)") }
+        Text("O arquivo enviado não leva os cartões ocultos, mas tem as demais movimentações. Envie só para quem você confia.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
@@ -155,7 +200,7 @@ fun SecaoModo(modo: String, onTrocarModo: (String) -> Unit) {
     var confirmar by remember { mutableStateOf<String?>(null) }
     val acompanhamento = modo == Configuracoes.MODO_ACOMPANHAMENTO
     Secao("Modo do app") {
-        Text(if (acompanhamento) "👀 Este celular só acompanha os dados do celular principal." else "📥 Este é o celular principal.")
+        Text(if (acompanhamento) "Este celular só acompanha os dados do celular principal." else "Este é o celular principal.")
         TextButton(onClick = { confirmar = if (acompanhamento) Configuracoes.MODO_PRINCIPAL else Configuracoes.MODO_ACOMPANHAMENTO }) {
             Text(if (acompanhamento) "Transformar em celular principal" else "Transformar em celular que só acompanha")
         }

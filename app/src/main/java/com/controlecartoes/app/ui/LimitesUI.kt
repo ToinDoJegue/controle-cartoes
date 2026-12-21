@@ -48,7 +48,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.YearMonth
 
-val LARANJA = Color(0xFFF59E0B)
+val LARANJA = Color(0xFFB7791F)
 
 fun corNivel(nivel: Int): Color = when (nivel) { 2 -> VERMELHO; 1 -> LARANJA; else -> VERDE }
 
@@ -56,17 +56,14 @@ fun corNivel(nivel: Int): Color = when (nivel) { 2 -> VERMELHO; 1 -> LARANJA; el
 @Composable
 fun CartaoLimites(usos: List<UsoLimite>, mes: YearMonth) {
     if (usos.isEmpty()) return
-    Secao("🎯 Limites de ${nomeMes(mes)}") {
+    Secao("Limites de ${nomeMes(mes)}") {
         usos.sortedByDescending { it.pct }.forEach { u ->
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(u.limite.categoria, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                    Text(u.limite.categoria, Modifier.weight(1f), fontWeight = FontWeight.Medium)
                     Text("${moeda(u.gasto)} de ${moeda(u.limite.valor)}", style = MaterialTheme.typography.bodySmall)
                 }
-                Box(Modifier.fillMaxWidth().height(10.dp).background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(5.dp))) {
-                    Box(Modifier.fillMaxWidth((u.pct / 100f).coerceIn(0.01f, 1f)).fillMaxHeight()
-                        .background(corNivel(u.nivel), RoundedCornerShape(5.dp)))
-                }
+                BarraProgresso(u.pct / 100f, corNivel(u.nivel))
                 Text(
                     when (u.nivel) {
                         2 -> "Passou ${moeda(-u.restante)} do limite (${u.pct}%)"
@@ -99,7 +96,7 @@ fun SecaoLimites() {
         }
     }
 
-    Secao("🎯 Limites de gastos por mês") {
+    Secao("Limites de gastos por mês") {
         Text("Defina quanto querem gastar por mês em cada categoria. O app avisa quando chegar perto e quando passar do limite.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         limites.forEach { l ->
@@ -109,10 +106,10 @@ fun SecaoLimites() {
                     Text(l.categoria, fontWeight = FontWeight.SemiBold)
                     Text("${moeda(l.valor)} por mês · avisa em ${l.avisoPct}%", style = MaterialTheme.typography.bodySmall)
                 }
-                if (u != null) Text("${u.pct}%", color = corNivel(u.nivel), fontWeight = FontWeight.Bold)
+                if (u != null) Text("${u.pct}%", color = corNivel(u.nivel), fontWeight = FontWeight.SemiBold)
             }
         }
-        TextButton(onClick = { editando = Limite("", 0.0, 80) }) { Text("+ Adicionar limite") }
+        AcaoTexto(Icones.Adicionar, "Adicionar limite", { editando = Limite("", 0.0, 80) })
     }
 
     editando?.let { l ->
@@ -152,7 +149,7 @@ private fun DialogoLimite(
                 }
                 Text("Você também recebe um aviso se passar de 100%.", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (onExcluir != null) TextButton(onClick = onExcluir) { Text("🗑️ Remover limite", color = VERMELHO) }
+                if (onExcluir != null) AcaoTexto(Icones.Excluir, "Remover limite", onExcluir, cor = VERMELHO)
             }
         },
         confirmButton = {

@@ -21,9 +21,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.draw.clip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -48,6 +52,7 @@ import com.controlecartoes.app.dados.Eventos
 import com.controlecartoes.app.dados.Memoria
 import com.controlecartoes.app.dados.Normalizador
 import com.controlecartoes.app.dados.RegraEstabelecimento
+import com.controlecartoes.app.dados.Tipos
 import com.controlecartoes.app.dados.Transacao
 import com.controlecartoes.app.ia.Configuracoes
 import kotlinx.coroutines.Dispatchers
@@ -56,7 +61,7 @@ import java.time.LocalDate
 import java.time.YearMonth
 
 @Composable
-fun ExtratoTela(modifier: Modifier, irParaAjustes: () -> Unit, somenteLeitura: Boolean = false) {
+fun ExtratoTela(modifier: Modifier, irParaAjustes: () -> Unit, irParaCartoes: () -> Unit = irParaAjustes, somenteLeitura: Boolean = false) {
     val ctx = LocalContext.current
     val db = remember { BancoDados.get(ctx) }
     val mud by Eventos.mudancas.collectAsState()
@@ -69,7 +74,10 @@ fun ExtratoTela(modifier: Modifier, irParaAjustes: () -> Unit, somenteLeitura: B
     var fimTxt by rememberSaveable { mutableStateOf(YearMonth.now().atEndOfMonth().toString()) }
     var ocultarEntradas by rememberSaveable { mutableStateOf(false) }
     var filtroCategoria by rememberSaveable { mutableStateOf<String?>(null) }
-    var lista by remember { mutableStateOf(emptyList<Transacao>()) }
+    var listaBruta by remember { mutableStateOf(emptyList<Transacao>()) }
+    var filtroOrigem by rememberSaveable { mutableStateOf<String?>(null) } // null = tudo, "pix" = Pix e conta, senão id do cartão
+    var qtdRevisar by remember { mutableStateOf(0) }
+    var revisando by rememberSaveable { mutableStateOf(false) }
     var regras by remember { mutableStateOf(emptyList<RegraEstabelecimento>()) }
     var editando by remember { mutableStateOf<Transacao?>(null) }
     var novo by remember { mutableStateOf(false) }
@@ -95,6 +103,7 @@ fun ExtratoTela(modifier: Modifier, irParaAjustes: () -> Unit, somenteLeitura: B
             modoFatura = false; inicioTxt = d.inicio.toString(); fimTxt = d.fim.toString()
         }
         filtroCategoria = null
+        revisando = false
         Navegacao.destino.value = null
     }
 
@@ -102,67 +111,54 @@ fun ExtratoTela(modifier: Modifier, irParaAjustes: () -> Unit, somenteLeitura: B
     LaunchedEffect(mud) {
         withContext(Dispatchers.IO) {
             cartoes = db.cartoes()
+            qtdRevisar = db.contarRevisar()
             usosLimites = com.controlecartoes.app.alertas.Limites.calcular(db.todas(), db.limites(), YearMonth.now())
         }
     }
     LaunchedEffect(mud, modoFatura, cartao?.id, fatura, inicio, fim) {
         withContext(Dispatchers.IO) {
             regras = db.regras()
-            lista = if (modoFatura) cartao?.let { db.porFatura(it.id, fatura) } ?: emptyList() else db.porPeriodo(inicio, fim)
+            listaBruta = if (modoFatura) cartao?.let { db.porFatura(it.id, fatura) } ?: emptyList() else db.porPeriodo(inicio, fim)
             faturasComDados = cartao?.let { db.faturasExistentes(it.id) } ?: emptyList()
         }
     }
 
+    val lista = if (modoFatura || filtroOrigem == null) listaBruta else listaBruta.filter { t ->
+        if (filtroOrigem == "pix") t.tipo != Tipos.CARTAO else t.tipo == Tipos.CARTAO && t.cartaoId?.toString() == filtroOrigem
+    }
     val gastos = lista.filter { !it.entrada }.sumOf { it.valor }
     val entradas = lista.filter { it.entrada }.sumOf { -it.valor }
     val porCategoria = lista.filter { !it.entrada }.groupBy { it.categoria }
         .mapValues { (_, v) -> v.sumOf { it.valor } }.toList().sortedByDescending { it.second }
     val visiveis = lista.filter { (!ocultarEntradas || !it.entrada) && (filtroCategoria == null || it.categoria == filtroCategoria) }
 
+    if (revisando) {
+        androidx.activity.compose.BackHandler { revisando = false }
+        Column(modifier.fillMaxSize()) {
+            AcaoTexto(Icones.Voltar, "Extrato", { revisando = false }, Modifier.padding(horizontal = 8.dp))
+            RevisarTela(Modifier.weight(1f))
+        }
+        return
+    }
+
+    val totalHero = if (modoFatura) gastos - entradas else gastos
+
     Box(modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 96.dp)) {
             item {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Controle de Cartões", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                    if (somenteLeitura) {
-                        val geradoEm = remember(mud) { Configuracoes(ctx).dadosGeradosEm }
-                        val erroSinc = remember(mud) { Configuracoes(ctx).erroSincronizacao }
-                        Secao(null) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text("👀 Acompanhando o celular principal", fontWeight = FontWeight.SemiBold)
-                                    Text(if (geradoEm > 0) "Dados de ${dataHora(geradoEm)}" else "Escolha o arquivo de dados em Ajustes",
-                                        style = MaterialTheme.typography.bodySmall)
-                                    erroSinc?.let { Text("Falha ao atualizar: $it", style = MaterialTheme.typography.bodySmall, color = VERMELHO) }
-                                }
-                                TextButton(onClick = {
-                                    if (Configuracoes(ctx).uriEspelho == null) irParaAjustes()
-                                    else escopo.launch(Dispatchers.IO) { com.controlecartoes.app.backup.Backup.sincronizarEspelho(ctx) }
-                                }) { Text("Atualizar") }
-                            }
+                Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    // número principal
+                    Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Sobretitulo(if (modoFatura) "Total da fatura · ${nomeMes(fatura)}" else "Gastos · ${dataCurta(inicio)} a ${dataCurta(fim)}")
+                        Text(moeda(totalHero), style = MaterialTheme.typography.displaySmall)
+                        Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                            ItemResumo("Gastos", moeda(gastos), MaterialTheme.colorScheme.onSurface)
+                            ItemResumo(if (modoFatura) "Estornos" else "Entradas", moeda(entradas), VERDE)
                         }
                     }
 
-                    if (versaoNova != null) {
-                        Secao(null) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("🚀 Versão $versaoNova disponível", Modifier.weight(1f))
-                                TextButton(onClick = irParaAjustes) { Text("Atualizar") }
-                            }
-                        }
-                    }
-                    if (!somenteLeitura && modoFatura && cartao != null && cartao.diaFechamento == 0) {
-                        Secao(null) {
-                            Text("Configure o dia de fechamento e vencimento do ${cartao.nome} para as compras caírem na fatura certa.")
-                            TextButton(onClick = irParaAjustes) { Text("Configurar cartão") }
-                        }
-                    }
-
-                    CartaoLimites(usosLimites, YearMonth.now())
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(modoFatura, { modoFatura = true; filtroCategoria = null }, label = { Text("💳 Por fatura") })
-                        FilterChip(!modoFatura, { modoFatura = false; filtroCategoria = null }, label = { Text("📅 Por período") })
+                    Segmentado(listOf("Por fatura", "Por período"), if (modoFatura) 0 else 1) { i ->
+                        modoFatura = i == 0; filtroCategoria = null
                     }
 
                     if (modoFatura) {
@@ -172,48 +168,81 @@ fun ExtratoTela(modifier: Modifier, irParaAjustes: () -> Unit, somenteLeitura: B
                             }
                         }
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                            TextButton(onClick = { faturaTxt = fatura.minusMonths(1).toString() }) { Text("‹", style = MaterialTheme.typography.headlineSmall) }
+                            BotaoIcone(Icones.Voltar, "Fatura anterior", { faturaTxt = fatura.minusMonths(1).toString() })
                             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("Fatura de ${nomeMes(fatura)}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                Text("Fatura de ${nomeMes(fatura)}", style = MaterialTheme.typography.titleMedium)
                                 if (cartao != null && cartao.diaVencimento > 0) {
                                     val venc = fatura.atDay(minOf(cartao.diaVencimento, fatura.lengthOfMonth()))
                                     Text("${cartao.nome} · vence ${dataCurta(venc)}", style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
-                            TextButton(onClick = { faturaTxt = fatura.plusMonths(1).toString() }) { Text("›", style = MaterialTheme.typography.headlineSmall) }
+                            BotaoIcone(Icones.Avancar, "Próxima fatura", { faturaTxt = fatura.plusMonths(1).toString() })
                         }
                     } else {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            item { FilterChip(filtroOrigem == null, { filtroOrigem = null; filtroCategoria = null }, label = { Text("Tudo") }) }
+                            items(cartoes) { k -> FilterChip(filtroOrigem == k.id.toString(), { filtroOrigem = k.id.toString(); filtroCategoria = null }, label = { Text(k.nome) }) }
+                            item { FilterChip(filtroOrigem == "pix", { filtroOrigem = "pix"; filtroCategoria = null }, label = { Text("Pix e conta") }) }
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedButton(onClick = { escolherData(ctx, inicio) { inicioTxt = it.toString() } }, modifier = Modifier.weight(1f)) { Text("De ${dataCurta(inicio)}") }
-                            OutlinedButton(onClick = { escolherData(ctx, fim) { fimTxt = it.toString() } }, modifier = Modifier.weight(1f)) { Text("Até ${dataCurta(fim)}") }
+                            BotaoContorno(onClick = { escolherData(ctx, inicio) { inicioTxt = it.toString() } }, modifier = Modifier.weight(1f)) {
+                                Icon(Icones.Calendario, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("De ${dataCurta(inicio)}")
+                            }
+                            BotaoContorno(onClick = { escolherData(ctx, fim) { fimTxt = it.toString() } }, modifier = Modifier.weight(1f)) {
+                                Icon(Icones.Calendario, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Até ${dataCurta(fim)}")
+                            }
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             val ym = YearMonth.from(inicio)
-                            TextButton(onClick = { val m = ym.minusMonths(1); inicioTxt = m.atDay(1).toString(); fimTxt = m.atEndOfMonth().toString() }) { Text("‹ mês anterior") }
+                            AcaoTexto(Icones.Voltar, "Mês anterior", { val m = ym.minusMonths(1); inicioTxt = m.atDay(1).toString(); fimTxt = m.atEndOfMonth().toString() })
                             Spacer(Modifier.weight(1f))
-                            TextButton(onClick = { val m = ym.plusMonths(1); inicioTxt = m.atDay(1).toString(); fimTxt = m.atEndOfMonth().toString() }) { Text("próximo mês ›") }
+                            TextButton(onClick = { val m = ym.plusMonths(1); inicioTxt = m.atDay(1).toString(); fimTxt = m.atEndOfMonth().toString() }) {
+                                Text("Próximo mês"); Spacer(Modifier.width(8.dp)); Icon(Icones.Avancar, null, Modifier.size(18.dp))
+                            }
                         }
                     }
 
-                    // Resumo
-                    Secao(null) {
-                        Row(Modifier.fillMaxWidth()) {
-                            Column(Modifier.weight(1f)) {
-                                Text("Gastos", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(moeda(gastos), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = VERMELHO)
-                            }
-                            Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
-                                Text(if (modoFatura) "Estornos/créditos" else "Entradas", style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(moeda(entradas), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = VERDE)
-                            }
+                    if (somenteLeitura) {
+                        val geradoEm = remember(mud) { Configuracoes(ctx).dadosGeradosEm }
+                        val erroSinc = remember(mud) { Configuracoes(ctx).erroSincronizacao }
+                        Aviso(Icones.Olho, MaterialTheme.colorScheme.primary) {
+                            Text("Acompanhando o celular principal", fontWeight = FontWeight.Medium)
+                            Text(if (geradoEm > 0) "Dados de ${dataHora(geradoEm)}" else "Escolha o arquivo de dados em Ajustes",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            erroSinc?.let { Text("Falha ao atualizar: $it", style = MaterialTheme.typography.bodySmall, color = VERMELHO) }
+                            AcaoTexto(Icones.Atualizar, "Atualizar", {
+                                if (Configuracoes(ctx).uriEspelho == null) irParaAjustes()
+                                else escopo.launch(Dispatchers.IO) { com.controlecartoes.app.backup.Backup.sincronizarEspelho(ctx) }
+                            })
                         }
-                        if (modoFatura) {
-                            HorizontalDivider()
-                            Row(Modifier.fillMaxWidth()) {
-                                Text("Total da fatura", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
-                                Text(moeda(gastos - entradas), fontWeight = FontWeight.Bold)
+                    }
+
+                    if (versaoNova != null) {
+                        Aviso(Icones.Importar, MaterialTheme.colorScheme.primary) {
+                            Text("Versão $versaoNova disponível", fontWeight = FontWeight.Medium)
+                            AcaoTexto(Icones.Atualizar, "Atualizar", irParaAjustes)
+                        }
+                    }
+                    if (!somenteLeitura && modoFatura && cartao != null && cartao.diaFechamento == 0) {
+                        Aviso(Icones.Alerta, LARANJA) {
+                            Text("Configure o dia de fechamento e vencimento do ${cartao.nome} para as compras caírem na fatura certa.",
+                                style = MaterialTheme.typography.bodyMedium)
+                            AcaoTexto(Icones.Cartao, "Configurar cartão", irParaCartoes)
+                        }
+                    }
+
+                    CartaoLimites(usosLimites, YearMonth.now())
+
+                    if (!somenteLeitura && qtdRevisar > 0) {
+                        Aviso(Icones.Revisar, MaterialTheme.colorScheme.primary, Modifier.clickable { revisando = true }) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text("$qtdRevisar ${if (qtdRevisar == 1) "compra para revisar" else "compras para revisar"}", fontWeight = FontWeight.Medium)
+                                    Text("Confirme as categorias para o app aprender.", style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Icon(Icones.Avancar, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
                             }
                         }
                     }
@@ -227,17 +256,18 @@ fun ExtratoTela(modifier: Modifier, irParaAjustes: () -> Unit, somenteLeitura: B
                                 Column(
                                     Modifier
                                         .fillMaxWidth()
-                                        .background(if (sel) corCategoria(cat).copy(alpha = 0.10f) else MaterialTheme.colorScheme.surface, RoundedCornerShape(8.dp))
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (sel) corCategoria(cat).copy(alpha = 0.10f) else androidx.compose.ui.graphics.Color.Transparent)
                                         .clickable { filtroCategoria = if (sel) null else cat }
-                                        .padding(vertical = 4.dp, horizontal = 4.dp)
+                                        .padding(vertical = 6.dp, horizontal = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     Row {
-                                        Text(cat, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal)
-                                        Text("${moeda(v)}  ·  ${(frac * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)
+                                        Text(cat, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal)
+                                        Text("${moeda(v)}  ·  ${(frac * 100).toInt()}%", style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
-                                    Box(Modifier.fillMaxWidth().height(8.dp).background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(4.dp))) {
-                                        Box(Modifier.fillMaxWidth(frac.coerceIn(0.01f, 1f)).fillMaxHeight().background(corCategoria(cat), RoundedCornerShape(4.dp)))
-                                    }
+                                    BarraProgresso(frac, corCategoria(cat))
                                 }
                             }
                             if (filtroCategoria != null) TextButton(onClick = { filtroCategoria = null }) { Text("Mostrar todas as categorias") }
@@ -245,27 +275,22 @@ fun ExtratoTela(modifier: Modifier, irParaAjustes: () -> Unit, somenteLeitura: B
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Movimentações (${visiveis.size})", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Sobretitulo("Movimentações · ${visiveis.size}", Modifier.weight(1f))
                         FilterChip(ocultarEntradas, { ocultarEntradas = !ocultarEntradas }, label = { Text("Ocultar entradas") })
                     }
                     if (visiveis.isNotEmpty() && !somenteLeitura) {
-                        TextButton(onClick = { confirmarExcluirTodas = true }) {
-                            Text("🗑️ Excluir as ${visiveis.size} movimentações mostradas", color = VERMELHO)
-                        }
+                        AcaoTexto(Icones.Excluir, "Excluir as ${visiveis.size} movimentações mostradas", { confirmarExcluirTodas = true }, cor = VERMELHO)
                     }
                 }
             }
 
             if (visiveis.isEmpty()) {
                 item {
-                    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            if (modoFatura) "Nenhuma compra no cartão nesta fatura." else "Nenhuma movimentação neste período.",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Vazio(Icones.Extrato, if (modoFatura) "Sem compras nesta fatura." else "Sem movimentações neste período.")
                         val outras = faturasComDados.filter { it != fatura }.takeLast(6).reversed()
                         if (modoFatura && outras.isNotEmpty()) {
-                            Text("Faturas que têm lançamentos:", style = MaterialTheme.typography.labelLarge)
+                            Text("Faturas que têm lançamentos", style = MaterialTheme.typography.labelLarge)
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 items(outras) { ym -> FilterChip(false, { faturaTxt = ym.toString() }, label = { Text(nomeMes(ym)) }) }
                             }
@@ -279,22 +304,26 @@ fun ExtratoTela(modifier: Modifier, irParaAjustes: () -> Unit, somenteLeitura: B
 
             visiveis.groupBy { it.data }.toSortedMap(compareByDescending { it }).forEach { (dia, txs) ->
                 item(key = "d$dia") {
-                    Text(
-                        dataTitulo(dia),
-                        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).padding(horizontal = 16.dp, vertical = 6.dp),
-                        style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Sobretitulo(dataTitulo(dia), Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 8.dp))
                 }
                 items(txs, key = { it.id }) { t ->
-                    Box(Modifier.background(MaterialTheme.colorScheme.surface)) {
+                    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)) {
                         TransacaoLinha(t, Memoria.nomeAmigavel(t.estabelecimento, regras)) { if (somenteLeitura) detalhe = t else editando = t }
+                        HorizontalDivider(Modifier.padding(start = 66.dp), thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
                     }
                 }
             }
         }
 
-        if (!somenteLeitura) FloatingActionButton(onClick = { novo = true }, modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp)) {
-            Text("＋", style = MaterialTheme.typography.headlineSmall)
+        if (!somenteLeitura) FloatingActionButton(
+            onClick = { novo = true },
+            modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp),
+            shape = RoundedCornerShape(16.dp),
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
+            elevation = FloatingActionButtonDefaults.elevation(2.dp, 2.dp, 2.dp, 2.dp),
+        ) {
+            Icon(Icones.Adicionar, "Nova movimentação")
         }
     }
 
@@ -339,5 +368,13 @@ fun ExtratoTela(modifier: Modifier, irParaAjustes: () -> Unit, somenteLeitura: B
             },
             dismissButton = { TextButton(onClick = { confirmarExcluirTodas = false }) { Text("Cancelar") } },
         )
+    }
+}
+
+@Composable
+private fun ItemResumo(rotulo: String, valor: String, cor: androidx.compose.ui.graphics.Color) {
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(rotulo, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(valor, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, color = cor)
     }
 }

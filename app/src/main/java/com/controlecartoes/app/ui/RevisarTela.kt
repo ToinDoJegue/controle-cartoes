@@ -9,14 +9,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -77,7 +77,7 @@ fun RevisarTela(modifier: Modifier) {
     ) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Para revisar", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text("Para revisar", style = MaterialTheme.typography.headlineSmall)
                 Text(
                     "Estabelecimentos que o app ainda não conhece. Escolha a categoria uma vez e, daqui em diante, ele reconhece sozinho.",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -85,20 +85,20 @@ fun RevisarTela(modifier: Modifier) {
             }
         }
         if (lista.isEmpty()) {
-            item { Text("🎉 Tudo revisado!", Modifier.padding(vertical = 24.dp), style = MaterialTheme.typography.titleMedium) }
+            item { Vazio(Icones.Check, "Tudo revisado.") }
         }
         items(lista, key = { it.id }) { t ->
             Secao(null) {
                 Row(verticalAlignment = Alignment.Top) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(t.estabelecimento, fontWeight = FontWeight.Bold)
+                        Text(t.estabelecimento, fontWeight = FontWeight.SemiBold)
                         Text(
-                            "${dataCurta(t.data)} · ${Fontes.icone(t.fonte)} ${Fontes.rotulo(t.fonte)} · ${Tipos.rotulo(t.tipo)}" +
+                            "${dataCurta(t.data)} · ${Fontes.rotulo(t.fonte)} · ${Tipos.rotulo(t.tipo)}" +
                                 (if (t.parcelaAtual != null && t.parcelaTotal != null) " · ${t.parcelaAtual}/${t.parcelaTotal}" else ""),
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Text((if (t.entrada) "+ " else "− ") + moeda(abs(t.valor)), fontWeight = FontWeight.Bold,
+                    Text((if (t.entrada) "+ " else "− ") + moeda(abs(t.valor)), fontWeight = FontWeight.SemiBold,
                         color = if (t.entrada) VERDE else MaterialTheme.colorScheme.onSurface)
                 }
                 t.textoOriginal?.let {
@@ -111,8 +111,12 @@ fun RevisarTela(modifier: Modifier) {
                     items(ordenadas) { c -> FilterChip(c == t.categoria, { escolher(t, c) }, label = { Text(c) }) }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    Button(onClick = { escolher(t, t.categoria) }, modifier = Modifier.weight(1f)) { Text("✓ Confirmar \"${t.categoria}\"", maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                    OutlinedButton(onClick = { editando = t }) { Text("Editar") }
+                    Botao(onClick = { escolher(t, t.categoria) }, modifier = Modifier.weight(1f)) {
+                        androidx.compose.material3.Icon(Icones.Check, null, Modifier.size(18.dp))
+                        androidx.compose.foundation.layout.Spacer(Modifier.width(8.dp))
+                        Text("Confirmar \"${t.categoria}\"", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    BotaoContorno(onClick = { editando = t }) { Text("Editar") }
                 }
             }
         }

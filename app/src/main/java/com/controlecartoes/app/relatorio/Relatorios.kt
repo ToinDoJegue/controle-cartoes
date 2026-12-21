@@ -3,6 +3,7 @@ package com.controlecartoes.app.relatorio
 import android.content.Context
 import com.controlecartoes.app.dados.BancoDados
 import com.controlecartoes.app.dados.Relatorio
+import com.controlecartoes.app.dados.filtrarParaAcompanhamento
 import com.controlecartoes.app.ia.ErroIA
 import com.controlecartoes.app.ia.Gemini
 import org.json.JSONArray
@@ -128,9 +129,10 @@ $dados
 """.trim()
 
     /** Calcula os números, pede a análise à IA e salva. Se a IA falhar, salva só os números. */
-    fun gerar(ctx: Context, inicio: YearMonth, fim: YearMonth): Pair<Relatorio, String?> {
+    fun gerar(ctx: Context, inicio: YearMonth, fim: YearMonth, incluirOcultos: Boolean = false): Pair<Relatorio, String?> {
         val db = BancoDados.get(ctx)
-        val dados = Analise.calcular(db.todas(), inicio, fim, db.regras())
+        val transacoes = if (incluirOcultos) db.todas() else filtrarParaAcompanhamento(db.todas(), db.cartoes()).first
+        val dados = Analise.calcular(transacoes, inicio, fim, db.regras())
         val json = paraJson(dados)
         var erro: String? = null
         val analise = if (dados.qtdCompras == 0) {
@@ -145,6 +147,7 @@ $dados
         val r = Relatorio(
             criadoEm = System.currentTimeMillis(), inicio = inicio.atDay(1), fim = fim.atEndOfMonth(),
             titulo = titulo(inicio, fim), dados = json.toString(), analise = analise,
+            incluiOcultos = incluirOcultos,
         )
         val id = db.salvarRelatorio(r)
         return r.copy(id = id) to erro
@@ -164,7 +167,7 @@ $dados
     fun comoTexto(r: Relatorio, moeda: (Double) -> String): String = buildString {
         val d = runCatching { lerDados(r.dados) }.getOrNull()
         val a = lerAnalise(r.analise)
-        append("📊 Relatório de gastos — ${r.titulo}\n\n")
+        append("Relatório de gastos — ${r.titulo}\n\n")
         if (d != null) {
             append("Total gasto: ${moeda(d.totalGastos)} (média ${moeda(d.mediaMensal)}/mês, ${d.qtdCompras} compras)\n")
             d.porCategoria.take(5).forEach { append("• ${it.rotulo}: ${moeda(it.valor)}\n") }

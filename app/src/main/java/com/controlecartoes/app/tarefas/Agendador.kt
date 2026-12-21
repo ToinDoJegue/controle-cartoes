@@ -31,7 +31,7 @@ object Agendador {
      */
     fun backupEmBreve(ctx: Context) {
         val config = Configuracoes(ctx)
-        if (config.acompanhamento || config.uriBackup == null) return
+        if (config.acompanhamento || (config.uriBackup == null && config.uriCompartilhado == null)) return
         js(ctx).schedule(
             JobInfo.Builder(JOB_BACKUP_RAPIDO, comp(ctx))
                 .setMinimumLatency(2 * 60 * 1000L)

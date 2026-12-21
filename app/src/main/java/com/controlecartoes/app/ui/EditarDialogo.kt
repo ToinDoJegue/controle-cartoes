@@ -14,7 +14,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -153,8 +152,8 @@ fun EditarDialogo(original: Transacao?, onFechar: () -> Unit) {
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(!entrada, { entrada = false }, label = { Text("🔴 Gasto") })
-                    FilterChip(entrada, { entrada = true; if (categoria.isBlank() || categoria == "Geral") categoria = "Receita" }, label = { Text("🟢 Entrada") })
+                    FilterChip(!entrada, { entrada = false }, label = { Text("Gasto") })
+                    FilterChip(entrada, { entrada = true; if (categoria.isBlank() || categoria == "Geral") categoria = "Receita" }, label = { Text("Entrada") })
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(Tipos.CARTAO, Tipos.PIX, Tipos.CONTA).forEach { tp ->
@@ -168,7 +167,7 @@ fun EditarDialogo(original: Transacao?, onFechar: () -> Unit) {
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth(),
                 )
                 CampoCategoria(categoria, categorias, { categoria = it }, Modifier.fillMaxWidth())
-                OutlinedButton(onClick = { escolherData(ctx, data) { data = it } }, modifier = Modifier.fillMaxWidth()) {
+                BotaoContorno(onClick = { escolherData(ctx, data) { data = it } }, modifier = Modifier.fillMaxWidth()) {
                     Text("Data: ${dataCurta(data)}")
                 }
                 OutlinedTextField(banco, { banco = it }, label = { Text("Banco") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -186,9 +185,9 @@ fun EditarDialogo(original: Transacao?, onFechar: () -> Unit) {
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Fatura:", modifier = Modifier.weight(1f))
-                        TextButton(onClick = { fatura = (fatura ?: YearMonth.now()).minusMonths(1); faturaManual = true }) { Text("‹") }
+                        BotaoIcone(Icones.Voltar, "Fatura anterior", { fatura = (fatura ?: YearMonth.now()).minusMonths(1); faturaManual = true })
                         Text(fatura?.let { nomeMes(it) } ?: "-", style = MaterialTheme.typography.bodyMedium)
-                        TextButton(onClick = { fatura = (fatura ?: YearMonth.now()).plusMonths(1); faturaManual = true }) { Text("›") }
+                        BotaoIcone(Icones.Avancar, "Próxima fatura", { fatura = (fatura ?: YearMonth.now()).plusMonths(1); faturaManual = true })
                     }
                 }
                 original?.textoOriginal?.let {
@@ -198,7 +197,7 @@ fun EditarDialogo(original: Transacao?, onFechar: () -> Unit) {
                 if (original != null) {
                     Text("Lido por: ${Fontes.rotulo(original.fonte)}", style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    TextButton(onClick = { confirmarExclusao = true }) { Text("🗑️ Excluir", color = VERMELHO) }
+                    AcaoTexto(Icones.Excluir, "Excluir", { confirmarExclusao = true }, cor = VERMELHO)
                 }
             }
         },

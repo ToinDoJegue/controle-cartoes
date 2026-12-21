@@ -82,10 +82,10 @@ object Limites {
         val nomeMes = mes.month.getDisplayName(TextStyle.FULL, BR)
         val cat = uso.limite.categoria
         val (titulo, texto) = if (uso.nivel == 2) {
-            "🔴 $cat passou do limite" to
+            "$cat passou do limite" to
                 "${moeda(uso.gasto)} de ${moeda(uso.limite.valor)} em $nomeMes — ${moeda(-uso.restante)} acima (${uso.pct}%)."
         } else {
-            "🟠 $cat perto do limite" to
+            "$cat perto do limite" to
                 "${moeda(uso.gasto)} de ${moeda(uso.limite.valor)} em $nomeMes (${uso.pct}%). Restam ${moeda(uso.restante)}."
         }
         val abrir = PendingIntent.getActivity(
