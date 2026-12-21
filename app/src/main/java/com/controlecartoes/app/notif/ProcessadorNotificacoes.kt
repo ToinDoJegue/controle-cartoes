@@ -20,6 +20,7 @@ import kotlin.math.round
 object ProcessadorNotificacoes {
 
     /** Processa a fila. Retorna true se ainda sobrou algo para tentar depois. */
+    @Synchronized
     fun processar(ctx: Context): Boolean {
         val db = BancoDados.get(ctx)
         val ia = Gemini(ctx)
@@ -61,7 +62,7 @@ object ProcessadorNotificacoes {
 
         val cat = Memoria.categorizar(db, estab, r.optString("categoria"), entrada)
         val cartao = if (tipo == Tipos.CARTAO) db.cartaoPara(app, r.optString("final_cartao").takeIf { it != "null" }) else null
-        db.inserir(
+        inserirSeNova(db, 
             Transacao(
                 data = data,
                 hora = instante.format(DateTimeFormatter.ofPattern("HH:mm")),
@@ -89,7 +90,7 @@ object ProcessadorNotificacoes {
             ?: return
         val entrada = Regex("receb|estorno|reembolso|dep[oó]sito|cr[eé]dito", RegexOption.IGNORE_CASE).containsMatchIn(conteudo)
         val instante = Instant.ofEpochMilli(quando).atZone(ZoneId.systemDefault())
-        db.inserir(
+        inserirSeNova(db, 
             Transacao(
                 data = instante.toLocalDate(),
                 hora = instante.format(DateTimeFormatter.ofPattern("HH:mm")),
@@ -104,4 +105,10 @@ object ProcessadorNotificacoes {
             )
         )
     }
+}
+
+private fun inserirSeNova(db: BancoDados, t: com.controlecartoes.app.dados.Transacao) {
+    val mesmoDia = db.porPeriodo(t.data, t.data)
+    if (com.controlecartoes.app.dados.Duplicatas.ehDuplicata(t, mesmoDia)) return
+    db.inserir(t)
 }
